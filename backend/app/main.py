@@ -12,14 +12,16 @@ from typing import Any, Literal
 import httpx
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from app.agent import find_downloadable_file, run_agent_chat
 from app.agent.tools import read_inbox_emails, send_smtp_email
 from app.config import settings
 from app.db import (
+    build_ics_content,
     create_appointment,
+    get_appointment_by_id,
     get_sync_state,
     init_db,
     list_appointments,
@@ -34,6 +36,10 @@ from app.rag.vectorstore import get_collection_stats
 
 logger = logging.getLogger(__name__)
 
+# Tránh auto-crawl tranh chấp 4GB VRAM khi người dùng đang chat với Ollama
+_ACTIVE_CHAT_COUNT = 0
+_CRAWL_LOCK = asyncio.Lock()
+
 
 async def _has_internet(url: str = "https://khoacntt.ntu.edu.vn") -> bool:
     """Kiểm tra nhanh máy có kết nối mạng tới web Khoa CNTT không."""
@@ -46,28 +52,33 @@ async def _has_internet(url: str = "https://khoacntt.ntu.edu.vn") -> bool:
 
 
 async def _run_crawl_and_record(max_articles: int = 5) -> dict[str, Any]:
-    """Chạy crawl Khoa CNTT và lưu thời điểm cập nhật vào SQLite."""
-    records = await crawl_khoa_cntt_notices_async(max_articles=max_articles, ingest=True)
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    set_sync_state("last_web_crawl", now_str)
-    set_sync_state("last_web_crawl_count", str(len(records)))
-    return {
-        "crawled_pages": len(records),
-        "updated_at": now_str,
-        "records": records,
-    }
+    """Chạy crawl Khoa CNTT (có khóa chống chạy chồng) và lưu thời điểm cập nhật vào SQLite."""
+    async with _CRAWL_LOCK:
+        records = await crawl_khoa_cntt_notices_async(max_articles=max_articles, ingest=True)
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        set_sync_state("last_web_crawl", now_str)
+        set_sync_state("last_web_crawl_count", str(len(records)))
+        return {
+            "crawled_pages": len(records),
+            "updated_at": now_str,
+            "records": records,
+        }
 
 
 async def _periodic_crawl_loop() -> None:
-    """Tác vụ nền: định kỳ kiểm tra Wi-Fi và cào thông báo mới Khoa CNTT."""
+    """Tác vụ nền: định kỳ kiểm tra Wi-Fi và cào thông báo mới Khoa CNTT khi rảnh VRAM."""
     interval_hours = settings.auto_crawl_interval_hours
     if interval_hours <= 0:
         return
 
-    # Chờ 15 giây sau khi khởi động server để không làm chậm startup
-    await asyncio.sleep(15)
+    # Chờ 60 giây sau khi khởi động server để không tranh chấp VRAM lúc mới mở app
+    await asyncio.sleep(60)
     while True:
         try:
+            if _ACTIVE_CHAT_COUNT > 0:
+                await asyncio.sleep(30)
+                continue
+
             last_sync = get_sync_state("last_web_crawl")
             should_crawl = True
             if last_sync:
@@ -106,7 +117,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Thư ký ảo Khoa CNTT (ĐH Nha Trang) — Local AI Agent API",
-    version="0.2.0",
+    version="0.2.1",
     lifespan=lifespan,
 )
 
@@ -169,6 +180,8 @@ def health_check() -> dict[str, Any]:
 @app.post("/api/chat")
 async def chat_endpoint(payload: ChatRequest) -> dict[str, Any]:
     """Gửi tin nhắn tới LangGraph Local AI Agent (chạy trong threadpool để không block event loop)."""
+    global _ACTIVE_CHAT_COUNT
+    _ACTIVE_CHAT_COUNT += 1
     try:
         result = await asyncio.to_thread(
             run_agent_chat,
@@ -181,6 +194,8 @@ async def chat_endpoint(payload: ChatRequest) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         logger.exception("Lỗi trong /api/chat")
         raise HTTPException(status_code=500, detail=f"Lỗi xử lý AI Agent: {exc}") from exc
+    finally:
+        _ACTIVE_CHAT_COUNT = max(0, _ACTIVE_CHAT_COUNT - 1)
 
 
 @app.get("/api/office-hours")
@@ -229,12 +244,26 @@ def review_appointment_endpoint(
     return {"item": updated}
 
 
+@app.get("/api/appointments/{appointment_id}/ics")
+def download_appointment_ics_endpoint(appointment_id: int) -> Response:
+    """Tải file lịch chuẩn .ics để đồng bộ vào Google Calendar / Outlook."""
+    appt = get_appointment_by_id(appointment_id)
+    if appt is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy lịch hẹn #{appointment_id}.")
+    ics_body = build_ics_content(appt)
+    return Response(
+        content=ics_body,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="lich_hen_{appointment_id}.ics"'},
+    )
+
+
 @app.get("/api/emails")
 def get_emails_endpoint(limit: int = 10) -> dict[str, Any]:
     try:
         inbox = read_inbox_emails(limit=limit)
     except Exception as exc:  # noqa: BLE001
-        inbox = [{"from": "system", "subject": "Offline", "snippet": str(exc), "source": "error"}]
+        inbox = [{"from": "system", "to": "", "subject": "Offline", "snippet": str(exc), "source": "error"}]
     return {
         "inbox": inbox,
         "logs": list_email_logs(limit=limit),
@@ -305,7 +334,7 @@ async def rag_crawl_endpoint(max_articles: int = Query(default=5, ge=1, le=20)) 
 def download_file_endpoint(file: str = Query(..., description="Tên file gốc cần tải trong data_raw/")) -> FileResponse:
     """Cho phép giao diện chat tải trực tiếp file .pdf / .docx gốc (ví dụ CTĐT K69, công văn...)."""
     safe_name = Path(file).name
-    if not safe_name or safe_name != file:
+    if not safe_name or safe_name != file or any(ch in safe_name for ch in ("*", "?", "[", "]")):
         raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
 
     found = find_downloadable_file(safe_name)

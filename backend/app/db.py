@@ -1,11 +1,13 @@
-"""Quản lý cơ sở dữ liệu SQLite cục bộ: Office Hours, Lịch hẹn (HITL), Nhật ký Email & Trạng thái đồng bộ."""
+"""Quản lý cơ sở dữ liệu SQLite cục bộ: Office Hours, Lịch hẹn (HITL + Google Calendar), Nhật ký Email & Đồng bộ."""
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Iterator
+from urllib.parse import urlencode
 
 from app.config import settings
 
@@ -18,6 +20,100 @@ DAY_NAMES_VI = {
     5: "Thứ 7",
     6: "Chủ nhật",
 }
+
+_HONORIFIC_RE = re.compile(
+    r"^(?:thầy|cô|giảng\s+viên|gv\.?|pgs\.?\s*ts\.?|gs\.?\s*ts\.?|ts\.?|ths\.?|mr\.?|ms\.?|dr\.?)\s+",
+    re.IGNORECASE,
+)
+_TIME_RE = re.compile(r"^(\d{1,2})\s*[:hgH]\s*(\d{0,2})$")
+
+
+def normalize_lecturer_name(name: str) -> str:
+    """Loại bỏ danh xưng ('Thầy', 'Cô', 'TS.', 'ThS.', 'GV.') để khớp chính xác tên giảng viên."""
+    cleaned = " ".join(name.strip().split())
+    while True:
+        updated = _HONORIFIC_RE.sub("", cleaned).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
+    return cleaned
+
+
+def normalize_time_slot(raw: str) -> str:
+    """Chuẩn hóa khung giờ (vd: '9:00', '9h', '9h30', '14:00') về định dạng chuẩn 'HH:MM'."""
+    val = raw.strip()
+    m = _TIME_RE.match(val)
+    if not m:
+        raise ValueError(f"Định dạng giờ không hợp lệ: '{raw}'. Vui lòng dùng dạng HH:MM (ví dụ: 09:00 hoặc 14:30).")
+    hour = int(m.group(1))
+    minute = int(m.group(2)) if m.group(2) else 0
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError(f"Giờ hẹn ngoài phạm vi hợp lệ: '{raw}'.")
+    return f"{hour:02d}:{minute:02d}"
+
+
+def normalize_date_str(raw: str) -> str:
+    """Kiểm tra và chuẩn hóa ngày hẹn về định dạng YYYY-MM-DD."""
+    val = raw.strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(val, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    raise ValueError(f"Định dạng ngày không hợp lệ: '{raw}'. Vui lòng dùng YYYY-MM-DD (ví dụ: 2026-12-18).")
+
+
+def build_google_calendar_url(appt: dict[str, Any]) -> str:
+    """Tạo đường link 'Thêm vào Google Calendar' trực tiếp cho lịch hẹn (không cần OAuth2 phức tạp)."""
+    try:
+        start_dt = datetime.strptime(f"{appt['date']} {appt['time_slot']}", "%Y-%m-%d %H:%M")
+        end_dt = start_dt + timedelta(hours=1)
+        dates_param = f"{start_dt.strftime('%Y%m%dT%H%M00')}/{end_dt.strftime('%Y%m%dT%H%M00')}"
+    except ValueError:
+        return ""
+
+    params = {
+        "action": "TEMPLATE",
+        "text": f"Lịch hẹn Khoa CNTT: {appt['student_name']} - {appt['lecturer_name']}",
+        "dates": dates_param,
+        "details": (
+            f"Lý do: {appt['reason']}\n"
+            f"Trạng thái: {appt['status']}\n"
+            f"Ghi chú: {appt.get('lecturer_note') or 'Đặt qua Thư ký ảo Khoa CNTT (ĐH Nha Trang)'}"
+        ),
+        "location": "Khoa Công nghệ Thông tin - Trường Đại học Nha Trang",
+        "ctz": "Asia/Ho_Chi_Minh",
+    }
+    return f"https://calendar.google.com/calendar/render?{urlencode(params)}"
+
+
+def build_ics_content(appt: dict[str, Any]) -> str:
+    """Tạo nội dung file lịch chuẩn .ics để nhập nhanh vào Google Calendar / Outlook."""
+    start_dt = datetime.strptime(f"{appt['date']} {appt['time_slot']}", "%Y-%m-%d %H:%M")
+    end_dt = start_dt + timedelta(hours=1)
+    summary = f"Lich hen Khoa CNTT: {appt['student_name']} - {appt['lecturer_name']}"
+    description = f"Ly do: {appt['reason']} | Trang thai: {appt['status']}"
+    return (
+        "BEGIN:VCALENDAR\r\n"
+        "VERSION:2.0\r\n"
+        "PRODID:-//Thu Ky Ao Khoa CNTT NTU//VI\r\n"
+        "BEGIN:VEVENT\r\n"
+        f"UID:ntu-cntt-appt-{appt['id']}@ntu.edu.vn\r\n"
+        f"DTSTART;TZID=Asia/Ho_Chi_Minh:{start_dt.strftime('%Y%m%dT%H%M00')}\r\n"
+        f"DTEND;TZID=Asia/Ho_Chi_Minh:{end_dt.strftime('%Y%m%dT%H%M00')}\r\n"
+        f"SUMMARY:{summary}\r\n"
+        f"DESCRIPTION:{description}\r\n"
+        "LOCATION:Khoa Cong nghe Thong tin - Dai hoc Nha Trang\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n"
+    )
+
+
+def _enrich_appointment(row: sqlite3.Row) -> dict[str, Any]:
+    item = dict(row)
+    item["google_calendar_url"] = build_google_calendar_url(item)
+    item["ics_url"] = f"/api/appointments/{item['id']}/ics"
+    return item
 
 
 @contextmanager
@@ -43,9 +139,9 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 lecturer_name TEXT NOT NULL,
                 lecturer_email TEXT NOT NULL,
-                day_of_week INTEGER NOT NULL, -- 0=Thứ 2 .. 6=Chủ nhật
-                start_time TEXT NOT NULL,     -- HH:MM
-                end_time TEXT NOT NULL,       -- HH:MM
+                day_of_week INTEGER NOT NULL,
+                start_time TEXT NOT NULL,
+                end_time TEXT NOT NULL,
                 room TEXT NOT NULL
             );
 
@@ -55,10 +151,10 @@ def init_db() -> None:
                 student_id TEXT DEFAULT '',
                 student_email TEXT DEFAULT '',
                 lecturer_name TEXT NOT NULL,
-                date TEXT NOT NULL,           -- YYYY-MM-DD
-                time_slot TEXT NOT NULL,      -- HH:MM
+                date TEXT NOT NULL,
+                time_slot TEXT NOT NULL,
                 reason TEXT NOT NULL,
-                status TEXT NOT NULL,         -- Approved | Pending | Rejected
+                status TEXT NOT NULL,
                 is_office_hours INTEGER NOT NULL DEFAULT 0,
                 lecturer_note TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
@@ -67,11 +163,11 @@ def init_db() -> None:
 
             CREATE TABLE IF NOT EXISTS email_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                direction TEXT NOT NULL,      -- outbound | draft | inbound_cached
+                direction TEXT NOT NULL,
                 recipient TEXT NOT NULL,
                 subject TEXT NOT NULL,
                 body TEXT NOT NULL,
-                status TEXT NOT NULL,         -- sent | simulated | pending_review
+                status TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
 
@@ -106,11 +202,12 @@ def _now_iso() -> str:
 
 def list_office_hours(lecturer_name: str | None = None) -> list[dict[str, Any]]:
     """Lấy danh sách khung giờ tiếp sinh viên cố định (Office Hours)."""
+    clean_name = normalize_lecturer_name(lecturer_name) if lecturer_name else ""
     with get_conn() as conn:
-        if lecturer_name:
+        if clean_name:
             rows = conn.execute(
                 "SELECT * FROM office_hours WHERE LOWER(lecturer_name) LIKE LOWER(?) ORDER BY day_of_week, start_time",
-                (f"%{lecturer_name.strip()}%",),
+                (f"%{clean_name}%",),
             ).fetchall()
         else:
             rows = conn.execute(
@@ -124,18 +221,21 @@ def list_office_hours(lecturer_name: str | None = None) -> list[dict[str, Any]]:
     return result
 
 
-def is_within_office_hours(lecturer_name: str, date_str: str, time_slot: str) -> tuple[bool, str]:
+def is_within_office_hours(lecturer_name: str, date_str: str, time_slot: str) -> tuple[bool, str, str]:
     """
-    Kiểm tra xem ngày (YYYY-MM-DD) và giờ (HH:MM) có nằm trong khung Office Hours của giảng viên không.
-    Returns: (is_inside, room_or_message)
+    Kiểm tra ngày (YYYY-MM-DD) và giờ (HH:MM) có nằm trong khung Office Hours không.
+    Returns: (is_inside, room, matched_canonical_lecturer_name)
     """
-    dt = datetime.strptime(date_str, "%Y-%m-%d")
-    dow = dt.weekday()  # 0=Mon .. 6=Sun
+    norm_date = normalize_date_str(date_str)
+    norm_time = normalize_time_slot(time_slot)
+    dt = datetime.strptime(norm_date, "%Y-%m-%d")
+    dow = dt.weekday()
     slots = list_office_hours(lecturer_name)
+    canonical = slots[0]["lecturer_name"] if slots else normalize_lecturer_name(lecturer_name)
     for slot in slots:
-        if slot["day_of_week"] == dow and slot["start_time"] <= time_slot < slot["end_time"]:
-            return True, str(slot["room"])
-    return False, ""
+        if slot["day_of_week"] == dow and slot["start_time"] <= norm_time < slot["end_time"]:
+            return True, str(slot["room"]), str(slot["lecturer_name"])
+    return False, "", str(canonical)
 
 
 def list_appointments(
@@ -148,13 +248,13 @@ def list_appointments(
     params: list[Any] = []
     if lecturer_name:
         clauses.append("LOWER(lecturer_name) LIKE LOWER(?)")
-        params.append(f"%{lecturer_name.strip()}%")
+        params.append(f"%{normalize_lecturer_name(lecturer_name)}%")
     if status:
         clauses.append("status = ?")
         params.append(status)
     if date_str:
         clauses.append("date = ?")
-        params.append(date_str)
+        params.append(normalize_date_str(date_str))
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with get_conn() as conn:
@@ -162,7 +262,13 @@ def list_appointments(
             f"SELECT * FROM appointments {where_sql} ORDER BY date DESC, time_slot ASC, id DESC",
             params,
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [_enrich_appointment(r) for r in rows]
+
+
+def get_appointment_by_id(appointment_id: int) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM appointments WHERE id = ?", (appointment_id,)).fetchone()
+    return _enrich_appointment(row) if row else None
 
 
 def create_appointment(
@@ -176,10 +282,15 @@ def create_appointment(
 ) -> dict[str, Any]:
     """
     Tạo lịch hẹn mới trong SQLite:
-    - Kiểm tra trùng lịch đã đặt (Approved hoặc Pending) cùng giảng viên, ngày, giờ.
+    - Chuẩn hóa ngày, giờ (HH:MM) và tên giảng viên (bỏ danh xưng).
+    - Kiểm tra trùng lịch đã đặt (Approved hoặc Pending).
     - Nếu nằm trong Office Hours cố định -> tự động duyệt ('Approved').
     - Nếu ngoài Office Hours -> đặt trạng thái 'Pending' để Giảng viên duyệt (HITL).
     """
+    norm_date = normalize_date_str(date_str)
+    norm_time = normalize_time_slot(time_slot)
+    inside_oh, room, canonical_lecturer = is_within_office_hours(lecturer_name, norm_date, norm_time)
+
     with get_conn() as conn:
         conflict = conn.execute(
             """
@@ -188,15 +299,14 @@ def create_appointment(
               AND date = ? AND time_slot = ?
               AND status IN ('Approved', 'Pending')
             """,
-            (f"%{lecturer_name.strip()}%", date_str, time_slot),
+            (f"%{canonical_lecturer}%", norm_date, norm_time),
         ).fetchone()
         if conflict:
             raise ValueError(
-                f"Khung giờ {time_slot} ngày {date_str} của giảng viên {lecturer_name} "
+                f"Khung giờ {norm_time} ngày {norm_date} của giảng viên {canonical_lecturer} "
                 f"đã có lịch hẹn #{conflict['id']} ({conflict['status']})."
             )
 
-        inside_oh, room = is_within_office_hours(lecturer_name, date_str, time_slot)
         status = "Approved" if inside_oh else "Pending"
         note = f"Tự động duyệt theo lịch Office Hours ({room})." if inside_oh else ""
         now = _now_iso()
@@ -214,9 +324,9 @@ def create_appointment(
                 student_name.strip(),
                 student_id.strip(),
                 student_email.strip(),
-                lecturer_name.strip(),
-                date_str.strip(),
-                time_slot.strip(),
+                canonical_lecturer,
+                norm_date,
+                norm_time,
                 reason.strip(),
                 status,
                 1 if inside_oh else 0,
@@ -225,9 +335,8 @@ def create_appointment(
                 now,
             ),
         )
-        new_id = cur.lastrowid
-        row = conn.execute("SELECT * FROM appointments WHERE id = ?", (new_id,)).fetchone()
-    return dict(row)
+        row = conn.execute("SELECT * FROM appointments WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return _enrich_appointment(row)
 
 
 def review_appointment(
@@ -252,7 +361,7 @@ def review_appointment(
         if cur.rowcount == 0:
             return None
         row = conn.execute("SELECT * FROM appointments WHERE id = ?", (appointment_id,)).fetchone()
-    return dict(row)
+    return _enrich_appointment(row)
 
 
 def log_email(

@@ -1,4 +1,4 @@
-"""AI Agent điều phối bằng LangGraph (tối ưu cho Local AI qwen2.5:3b + MemorySaver)."""
+"""AI Agent điều phối bằng LangGraph (tối ưu cho Local AI qwen2.5:3b + Fallback + MemorySaver)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from app.agent.tools import (
     reset_turn_attachments,
 )
 from app.config import settings
-from app.llm import clean_model_output, get_primary_chat_model
+from app.llm import clean_model_output, get_groq_llm, get_ollama_llm
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +28,13 @@ Hôm nay là: {today_str} ({weekday_vi}).
 Vai trò người đang trò chuyện: {role_vi}.
 
 Quy tắc làm việc bắt buộc:
-1. Khi người dùng hỏi thông tin, quy chế, biểu mẫu, chương trình đào tạo, tuyển dụng hoặc thông báo của Khoa/Trường: LUÔN gọi `rag_search` trước. Nếu `rag_search` chưa có tin mới, gọi thêm `web_search`.
-2. Khi người dùng hỏi lịch rảnh/Office Hours của giảng viên: gọi `check_lecturer_schedule`.
+1. Khi người dùng hỏi thông tin, quy chế, biểu mẫu, chương trình đào tạo, tuyển dụng hoặc thông báo của Khoa/Trường: LUÔN gọi `rag_search` trước. Nếu `rag_search` chưa có thông tin, gọi thêm `web_search`.
+2. CHỈ gọi `check_lecturer_schedule` khi người dùng hỏi lịch rảnh/Office Hours của MỘT GIẢNG VIÊN CỤ THỂ (ví dụ: thầy Hưng, cô Tâm).
 3. Khi người dùng yêu cầu đặt lịch hẹn:
    - Nếu đã đủ thông tin (tên giảng viên, ngày YYYY-MM-DD, giờ HH:MM, lý do), gọi ngay `book_appointment`.
    - Nếu thiếu ngày, giờ hoặc lý do, hãy hỏi lại ngắn gọn để đủ thông tin trước khi đặt.
 4. Khi người dùng yêu cầu đọc hoặc gửi email: gọi `read_recent_emails` hoặc `send_email`.
-5. Chỉ trả lời trung thực dựa trên dữ liệu công cụ trả về, trình bày rõ ràng bằng tiếng Việt, nêu rõ tên nguồn tài liệu nếu có. Không tự bịa số liệu hay quy định."""
+5. Chỉ trả lời trung thực dựa trên dữ liệu công cụ trả về, trình bày rõ ràng bằng tiếng Việt, KHÔNG tự trộn thông tin từ tài liệu không liên quan và KHÔNG tự bịa số liệu hay quy định."""
 
 WEEKDAYS_VI = {
     0: "Thứ Hai",
@@ -47,10 +47,23 @@ WEEKDAYS_VI = {
 }
 
 
+def _build_bound_llm(mode: str):
+    """Tạo LLM đã gắn Tools kèm Fallback thật cho chế độ hybrid / cloud."""
+    local_bound = get_ollama_llm(temperature=0.1).bind_tools(ALL_AGENT_TOOLS)
+    if mode == "local" or not settings.has_valid_groq_key:
+        return local_bound
+
+    cloud_bound = get_groq_llm(temperature=0.1).bind_tools(ALL_AGENT_TOOLS)
+    if mode == "cloud":
+        return cloud_bound.with_fallbacks([local_bound])
+    # mode == "hybrid": ưu tiên Local Ollama, lỗi mới fallback sang Groq
+    return local_bound.with_fallbacks([cloud_bound])
+
+
 def build_agent_graph(mode: str | None = None):
     """Khởi tạo đồ thị LangGraph ReAct Agent gắn sẵn 4 nhóm Tools và MemorySaver."""
-    llm = get_primary_chat_model(temperature=0.1, mode=mode)
-    llm_with_tools = llm.bind_tools(ALL_AGENT_TOOLS)
+    active_mode = (mode or settings.llm_mode).strip().lower()
+    llm_with_tools = _build_bound_llm(active_mode)
 
     def assistant_node(state: MessagesState) -> dict[str, Any]:
         response = llm_with_tools.invoke(state["messages"])
@@ -66,8 +79,9 @@ def build_agent_graph(mode: str | None = None):
     return builder.compile(checkpointer=_MEMORY)
 
 
-# Cache graph mặc định theo chế độ để giữ nguyên bộ nhớ hội thoại trong MemorySaver
+# Cache graph theo chế độ + ghi nhớ vai trò gần nhất của mỗi thread_id
 _GRAPH_CACHE: dict[str, Any] = {}
+_THREAD_ROLES: dict[str, str] = {}
 
 
 def get_agent_graph(mode: str | None = None):
@@ -85,9 +99,7 @@ def run_agent_chat(
 ) -> dict[str, Any]:
     """
     Gửi 1 tin nhắn vào LangGraph AI Agent và nhận phản hồi hoàn chỉnh.
-
-    Returns:
-        dict gồm: reply, thread_id, provider, tools_used, attachments
+    Có giới hạn vòng lặp (recursion_limit=8) để tránh model nhỏ lặp tool vô hạn.
     """
     active_mode = (mode or settings.llm_mode).strip().lower()
     provider_label = (
@@ -106,14 +118,22 @@ def run_agent_chat(
 
     reset_turn_attachments()
     graph = get_agent_graph(mode=active_mode)
-    config = {"configurable": {"thread_id": thread_id}}
+    config = {
+        "configurable": {"thread_id": thread_id},
+        "recursion_limit": 8,
+    }
 
-    # Kiểm tra xem thread đã có SystemMessage chưa; nếu chưa thì chèn ở lượt đầu
     existing_state = graph.get_state(config)
     existing_messages = existing_state.values.get("messages", []) if existing_state.values else []
     input_messages: list[Any] = []
     if not existing_messages:
         input_messages.append(SystemMessage(content=system_prompt))
+    elif _THREAD_ROLES.get(thread_id) != role:
+        # Người dùng vừa chuyển đổi nhanh vai trò Sinh viên <-> Giảng viên trên cùng phiên
+        input_messages.append(
+            SystemMessage(content=f"Cập nhật ngữ cảnh: người đang trò chuyện hiện chuyển sang vai trò {role_vi}.")
+        )
+    _THREAD_ROLES[thread_id] = role
     input_messages.append(("user", message))
 
     start_idx = len(existing_messages)

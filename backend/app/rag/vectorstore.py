@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_ollama import OllamaEmbeddings
@@ -9,6 +11,34 @@ from langchain_ollama import OllamaEmbeddings
 from app.config import settings
 
 COLLECTION_NAME = "khoa_cntt_docs"
+DEFAULT_MAX_DISTANCE = 0.95
+DEFAULT_RELATIVE_GAP = 0.14
+
+_VI_STOPWORDS = {
+    "là", "của", "và", "các", "có", "cho", "về", "tại", "ở", "trong", "được",
+    "không", "những", "này", "đó", "khi", "thì", "như", "thế", "nào", "bao",
+    "nhiêu", "lâu", "đâu", "gì", "một", "với", "từ", "đến", "cần", "phải",
+    "hãy", "tôi", "mình", "bạn", "đang", "sẽ", "đã", "để", "hay", "hoặc",
+}
+
+
+def _extract_keywords(text: str) -> set[str]:
+    tokens = re.findall(r"[^\W_]+", text.lower(), flags=re.UNICODE)
+    return {t for t in tokens if len(t) >= 2 and t not in _VI_STOPWORDS}
+
+
+def _hybrid_rerank_score(query_kw: set[str], doc: Document, l2_distance: float) -> float:
+    """
+    Hybrid Search nhẹ (100% Local, <1ms): kết hợp khoảng cách vector bge-m3 với độ khớp từ khóa tiếng Việt.
+    Đoạn chứa đúng từ khóa nghiệp vụ (vd: 'giấy giới thiệu thực tập', 'cư trú', 'CTĐT K69')
+    được ưu tiên lên đầu, đẩy tài liệu chỉ giống chung chung xuống dưới.
+    """
+    if not query_kw:
+        return l2_distance
+    haystack = f"{doc.metadata.get('source_file', '')} {doc.page_content}".lower()
+    matched = sum(1 for kw in query_kw if kw in haystack)
+    coverage = matched / len(query_kw)
+    return l2_distance - (0.20 * coverage)
 
 
 def get_embeddings() -> OllamaEmbeddings:
@@ -30,38 +60,67 @@ def get_vectorstore() -> Chroma:
     )
 
 
-def search_documents(query: str, k: int = 6, expand_neighbors: bool = True) -> list[Document]:
+def search_documents_with_scores(
+    query: str,
+    k: int = 6,
+    max_distance: float = DEFAULT_MAX_DISTANCE,
+    relative_gap: float = DEFAULT_RELATIVE_GAP,
+    expand_neighbors: bool = True,
+) -> list[tuple[Document, float]]:
     """
-    Truy vấn top-k đoạn văn bản liên quan nhất trong ChromaDB.
-    Khi expand_neighbors=True, tự động kéo thêm chunk liền kề (trước/sau) của 2 kết quả tốt nhất
-    để tránh bị hụt nửa đầu hoặc nửa cuối của danh sách tiêu chí/quy định dài.
+    Truy vấn top-k đoạn văn bản liên quan nhất kèm khoảng cách L2 (nhỏ hơn = khớp hơn).
+    - Lọc bỏ đoạn quá xa (score > max_distance) để tránh kéo tài liệu ngoài lề.
+    - Lọc bỏ đoạn lệch quá nhiều so với kết quả tốt nhất (score > best_score + relative_gap).
+    - Khi expand_neighbors=True, kéo thêm chunk liền trước/sau của top-2 kết quả khớp nhất.
     """
     vectorstore = get_vectorstore()
-    docs = vectorstore.similarity_search(query, k=k)
-    if not expand_neighbors or not docs:
-        return docs
+    raw_results = vectorstore.similarity_search_with_score(query, k=max(k * 2, 10))
+    if not raw_results:
+        return []
+
+    # Bước 1: Chặn các câu hỏi hoàn toàn ngoài lề dựa trên khoảng cách vector gốc bge-m3
+    min_raw_distance = min(score for _, score in raw_results)
+    if min_raw_distance > max_distance:
+        return []
+
+    # Bước 2: Rerank Hybrid (Vector bge-m3 + khớp từ khóa tiếng Việt)
+    query_kw = _extract_keywords(query)
+    reranked = [
+        (doc, _hybrid_rerank_score(query_kw, doc, float(score)))
+        for doc, score in raw_results
+        if float(score) <= max_distance
+    ]
+    reranked.sort(key=lambda item: item[1])
+    if not reranked:
+        return []
+
+    best_score = reranked[0][1]
+    cutoff = best_score + relative_gap
+    filtered = [(doc, score) for doc, score in reranked[:k] if score <= cutoff]
+    if not expand_neighbors or not filtered:
+        return filtered
 
     seen_keys: set[tuple[str, int]] = set()
-    ordered_docs: list[Document] = []
-    for doc in docs:
+    ordered: list[tuple[Document, float]] = []
+    for doc, score in filtered:
         src = str(doc.metadata.get("source_file", ""))
         idx = doc.metadata.get("chunk_index")
         if isinstance(idx, int):
             seen_keys.add((src, idx))
-        ordered_docs.append(doc)
+        ordered.append((doc, score))
 
     # Mở rộng chunk liền kề cho top-2 kết quả khớp cao nhất
-    neighbor_targets: list[tuple[str, int]] = []
-    for doc in docs[:2]:
+    neighbor_targets: list[tuple[str, int, float]] = []
+    for doc, score in filtered[:2]:
         src = str(doc.metadata.get("source_file", ""))
         idx = doc.metadata.get("chunk_index")
         if src and isinstance(idx, int):
             for n_idx in (idx - 1, idx + 1):
                 if n_idx >= 0 and (src, n_idx) not in seen_keys:
                     seen_keys.add((src, n_idx))
-                    neighbor_targets.append((src, n_idx))
+                    neighbor_targets.append((src, n_idx, score + 0.01))
 
-    for src, n_idx in neighbor_targets:
+    for src, n_idx, est_score in neighbor_targets:
         res = vectorstore.get(
             where={"$and": [{"source_file": src}, {"chunk_index": n_idx}]},
             include=["documents", "metadatas"],
@@ -70,9 +129,25 @@ def search_documents(query: str, k: int = 6, expand_neighbors: bool = True) -> l
         metas = res.get("metadatas") or []
         for text, meta in zip(texts, metas):
             if text:
-                ordered_docs.append(Document(page_content=text, metadata=meta or {}))
+                ordered.append((Document(page_content=text, metadata=meta or {}), est_score))
 
-    return ordered_docs
+    return ordered
+
+
+def search_documents(
+    query: str,
+    k: int = 6,
+    expand_neighbors: bool = True,
+    max_distance: float = DEFAULT_MAX_DISTANCE,
+) -> list[Document]:
+    """Wrapper trả về danh sách Document đã lọc ngưỡng tương đồng."""
+    pairs = search_documents_with_scores(
+        query=query,
+        k=k,
+        max_distance=max_distance,
+        expand_neighbors=expand_neighbors,
+    )
+    return [doc for doc, _ in pairs]
 
 
 def get_collection_stats() -> dict[str, int | list[str]]:

@@ -1,7 +1,7 @@
 """4 công cụ (Tools) cốt lõi của AI Agent Thư ký ảo Khoa CNTT (ĐH Nha Trang):
-1. rag_search: Tra cứu quy chế, biểu mẫu, thông báo Khoa trong ChromaDB + trả kèm file gốc có thể tải.
+1. rag_search: Tra cứu quy chế, biểu mẫu, thông báo Khoa trong ChromaDB + lọc ngưỡng + trả kèm file gốc đúng nguồn.
 2. web_search: Tìm kiếm tin tức mới trên website ntu.edu.vn / khoacntt.ntu.edu.vn (bọc lỗi offline êm ái).
-3. appointment_tool (check_lecturer_schedule + book_appointment): Kiểm tra lịch trống & đặt lịch hẹn SQLite (HITL).
+3. appointment_tool (check_lecturer_schedule + book_appointment): Kiểm tra lịch trống & đặt lịch hẹn SQLite (HITL + Google Calendar).
 4. email_tool (read_recent_emails + send_email): Đọc và gửi email qua SMTP/IMAP (Google App Password) hoặc chế độ mô phỏng an toàn.
 """
 
@@ -28,14 +28,16 @@ from app.db import (
     list_office_hours,
     log_email,
 )
-from app.rag.vectorstore import search_documents
+from app.rag.vectorstore import search_documents_with_scores
 
 logger = logging.getLogger(__name__)
 
-# Lưu danh sách file nguồn mà rag_search tìm thấy trong lượt chat hiện tại
+# Lưu danh sách file nguồn mà rag_search tìm thấy trong lượt chat hiện tại (dùng list dùng chung qua các worker thread)
 _turn_attachments_var: contextvars.ContextVar[list[dict[str, str]]] = contextvars.ContextVar(
     "turn_attachments", default=[]
 )
+
+ATTACHMENT_MAX_SCORE_GAP = 0.06
 
 
 def reset_turn_attachments() -> None:
@@ -47,12 +49,15 @@ def get_turn_attachments() -> list[dict[str, str]]:
 
 
 def find_downloadable_file(filename: str) -> Path | None:
-    """Tìm file .pdf / .docx / .md / .txt tương ứng trong backend/data_raw/ để cho phép tải về."""
+    """Tìm chính xác file gốc trong backend/data_raw/ (so khớp tên tuyệt đối, chặn ký tự đại diện */?)."""
+    safe_name = Path(filename).name
+    if not safe_name or safe_name != filename or any(ch in safe_name for ch in ("*", "?", "[", "]")):
+        return None
     data_dir = settings.resolved_data_raw_dir
     if not data_dir.exists():
         return None
-    for path in data_dir.rglob(filename):
-        if path.is_file():
+    for path in data_dir.rglob("*"):
+        if path.is_file() and path.name == safe_name:
             return path.resolve()
     return None
 
@@ -83,18 +88,26 @@ def rag_search(query: str) -> str:
     Luôn gọi công cụ này đầu tiên khi người dùng hỏi thông tin về Khoa hoặc Trường.
     """
     try:
-        docs = search_documents(query, k=5, expand_neighbors=True)
+        scored_docs = search_documents_with_scores(
+            query,
+            k=5,
+            max_distance=0.95,
+            relative_gap=0.12,
+            expand_neighbors=True,
+        )
     except Exception as exc:  # noqa: BLE001
         logger.error("Lỗi khi truy vấn ChromaDB: %s", exc)
         return f"Không thể truy vấn kho tài liệu cục bộ: {exc}"
 
-    if not docs:
+    if not scored_docs:
         return "Kho tài liệu cục bộ chưa có thông tin liên quan đến câu hỏi này."
 
+    best_score = scored_docs[0][1]
     blocks: list[str] = []
-    for i, doc in enumerate(docs, start=1):
+    for i, (doc, score) in enumerate(scored_docs, start=1):
         source = str(doc.metadata.get("source_file", "Không rõ nguồn"))
-        _register_attachment(source)
+        if score <= best_score + ATTACHMENT_MAX_SCORE_GAP:
+            _register_attachment(source)
         blocks.append(f"[Đoạn {i} - Nguồn: {source}]\n{doc.page_content}")
 
     return "\n\n---\n\n".join(blocks)
@@ -139,7 +152,10 @@ def check_lecturer_schedule(lecturer_name: str = "", date: str = "") -> str:
     KHÔNG dùng cho câu hỏi chung về giờ làm việc Văn phòng Khoa hay thủ tục hành chính.
     """
     oh_list = list_office_hours(lecturer_name or None)
-    appts = list_appointments(lecturer_name=lecturer_name or None, date_str=date or None)
+    try:
+        appts = list_appointments(lecturer_name=lecturer_name or None, date_str=date or None)
+    except ValueError:
+        appts = list_appointments(lecturer_name=lecturer_name or None)
 
     parts: list[str] = []
     if oh_list:
@@ -181,7 +197,7 @@ def book_appointment(
     Tham số:
     - lecturer_name: Tên giảng viên (ví dụ: Nguyễn Đình Hưng)
     - date: Ngày hẹn định dạng YYYY-MM-DD (ví dụ: 2026-12-15)
-    - time_slot: Giờ hẹn định dạng HH:MM (ví dụ: 14:00)
+    - time_slot: Giờ hẹn định dạng HH:MM (ví dụ: 09:00, 14:00)
     - reason: Lý do cuộc hẹn
     - student_name: Tên sinh viên đặt lịch
     Nếu trùng giờ Office Hours cố định của giảng viên, lịch được tự động duyệt (Approved).
@@ -200,12 +216,17 @@ def book_appointment(
     except ValueError as exc:
         return f"Không thể đặt lịch: {exc}"
     except Exception as exc:  # noqa: BLE001
-        return f"Lỗi khi lưu lịch hẹn (kiểm tra định dạng ngày YYYY-MM-DD và giờ HH:MM): {exc}"
+        return f"Lỗi khi lưu lịch hẹn: {exc}"
 
     status_vi = (
         "ĐÃ TỰ ĐỘNG DUYỆT (Approved) vì nằm trong khung giờ Office Hours cố định"
         if record["status"] == "Approved"
         else "ĐANG CHỜ DUYỆT (Pending) — cần Giảng viên xác nhận trong tab Quản lý lịch hẹn"
+    )
+    cal_line = (
+        f"\n- Thêm vào Google Calendar: {record['google_calendar_url']}"
+        if record["status"] == "Approved" and record.get("google_calendar_url")
+        else ""
     )
     return (
         f"Đã ghi nhận lịch hẹn #{record['id']}:\n"
@@ -213,7 +234,7 @@ def book_appointment(
         f"- Sinh viên : {record['student_name']}\n"
         f"- Thời gian : {record['date']} lúc {record['time_slot']}\n"
         f"- Lý do     : {record['reason']}\n"
-        f"- Trạng thái: {status_vi}"
+        f"- Trạng thái: {status_vi}{cal_line}"
     )
 
 
@@ -233,16 +254,19 @@ def _decode_mime_header(raw_val: str | None) -> str:
 def read_inbox_emails(limit: int = 5) -> list[dict[str, Any]]:
     """Đọc các email mới nhất qua IMAP (hoặc trả về lịch sử cục bộ nếu chưa cấu hình App Password)."""
     if not (settings.email_address and settings.email_app_password):
+        sender_label = settings.email_address or "Thư ký ảo Khoa CNTT (Chế độ cục bộ)"
         return [
             {
-                "from": "he_thong@ntu.edu.vn (Mẫu cục bộ)",
-                "subject": "Chưa cấu hình EMAIL_ADDRESS / EMAIL_APP_PASSWORD trong .env",
-                "snippet": "Hệ thống đang chạy ở chế độ cục bộ. Bạn có thể thêm Google App Password vào backend/.env để đọc Gmail thật.",
+                "from": "Hệ thống Khoa CNTT (Local)",
+                "to": "Người dùng",
+                "subject": "Chế độ Email cục bộ (chưa cấu hình Gmail App Password)",
+                "snippet": "Bạn có thể thêm EMAIL_ADDRESS và EMAIL_APP_PASSWORD vào backend/.env để kết nối Gmail thật.",
                 "source": "local_demo",
             }
         ] + [
             {
-                "from": settings.email_address,
+                "from": sender_label,
+                "to": item["recipient"],
                 "subject": item["subject"],
                 "snippet": item["body"][:200],
                 "source": item["status"],
@@ -275,6 +299,7 @@ def read_inbox_emails(limit: int = 5) -> list[dict[str, Any]]:
             emails.append(
                 {
                     "from": sender,
+                    "to": settings.email_address,
                     "subject": subject,
                     "snippet": body_text.strip()[:300],
                     "source": "gmail_imap",
@@ -313,7 +338,7 @@ def read_recent_emails(limit: int = 5) -> str:
         return "Hộp thư hiện đang trống."
 
     lines = [
-        f"{i}. Từ: {e['from']}\n   Tiêu đề: {e['subject']}\n   Nội dung: {e['snippet']}"
+        f"{i}. Từ: {e['from']} -> Tới: {e.get('to', '')}\n   Tiêu đề: {e['subject']}\n   Nội dung: {e['snippet']}"
         for i, e in enumerate(items, start=1)
     ]
     return "\n\n".join(lines)
@@ -328,7 +353,6 @@ def send_email(recipient: str, subject: str, body: str) -> str:
     try:
         record = send_smtp_email(recipient=recipient, subject=subject, body=body)
     except Exception as exc:  # noqa: BLE001
-        # Lưu lại vào log để không mất nội dung đã soạn khi mất mạng
         log_email("outbound", recipient, subject, body, status="pending_review")
         return f"Không thể gửi email trực tuyến ({exc}). Đã lưu bản nháp vào hệ thống cục bộ."
 

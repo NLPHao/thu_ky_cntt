@@ -382,6 +382,18 @@ async def crawl_khoa_cntt_notices_async(
             except Exception as exc:  # noqa: BLE001
                 logger.error("Lỗi khi cào bài viết %s: %s", url, exc)
 
+    # Ghi nhận thời điểm cập nhật vào SQLite (kể cả khi chạy từ CLI crawl_ntu.py)
+    if records:
+        try:
+            from app.db import init_db, set_sync_state
+
+            init_db()
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            set_sync_state("last_web_crawl", now_str)
+            set_sync_state("last_web_crawl_count", str(len(records)))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Không ghi được sync_state: %s", exc)
+
     return records
 
 
