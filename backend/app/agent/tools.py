@@ -1,0 +1,350 @@
+"""4 công cụ (Tools) cốt lõi của AI Agent Thư ký ảo Khoa CNTT (ĐH Nha Trang):
+1. rag_search: Tra cứu quy chế, biểu mẫu, thông báo Khoa trong ChromaDB + trả kèm file gốc có thể tải.
+2. web_search: Tìm kiếm tin tức mới trên website ntu.edu.vn / khoacntt.ntu.edu.vn (bọc lỗi offline êm ái).
+3. appointment_tool (check_lecturer_schedule + book_appointment): Kiểm tra lịch trống & đặt lịch hẹn SQLite (HITL).
+4. email_tool (read_recent_emails + send_email): Đọc và gửi email qua SMTP/IMAP (Google App Password) hoặc chế độ mô phỏng an toàn.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import imaplib
+import logging
+import smtplib
+from email import message_from_bytes
+from email.header import decode_header
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from langchain_core.tools import tool
+
+from app.config import settings
+from app.db import (
+    create_appointment,
+    list_appointments,
+    list_email_logs,
+    list_office_hours,
+    log_email,
+)
+from app.rag.vectorstore import search_documents
+
+logger = logging.getLogger(__name__)
+
+# Lưu danh sách file nguồn mà rag_search tìm thấy trong lượt chat hiện tại
+_turn_attachments_var: contextvars.ContextVar[list[dict[str, str]]] = contextvars.ContextVar(
+    "turn_attachments", default=[]
+)
+
+
+def reset_turn_attachments() -> None:
+    _turn_attachments_var.set([])
+
+
+def get_turn_attachments() -> list[dict[str, str]]:
+    return list(_turn_attachments_var.get())
+
+
+def find_downloadable_file(filename: str) -> Path | None:
+    """Tìm file .pdf / .docx / .md / .txt tương ứng trong backend/data_raw/ để cho phép tải về."""
+    data_dir = settings.resolved_data_raw_dir
+    if not data_dir.exists():
+        return None
+    for path in data_dir.rglob(filename):
+        if path.is_file():
+            return path.resolve()
+    return None
+
+
+def _register_attachment(filename: str) -> None:
+    """Ghi nhận file nguồn .pdf/.docx có thật trong data_raw để trả link tải về cho giao diện chat."""
+    if not filename or not filename.lower().endswith((".pdf", ".docx", ".doc")):
+        return
+    current = _turn_attachments_var.get()
+    if any(item["filename"] == filename for item in current):
+        return
+    file_path = find_downloadable_file(filename)
+    if file_path is not None:
+        current.append(
+            {
+                "filename": filename,
+                "download_url": f"/api/files/download?file={quote(filename)}",
+                "size_kb": str(round(file_path.stat().st_size / 1024, 1)),
+            }
+        )
+
+
+@tool
+def rag_search(query: str) -> str:
+    """
+    Tra cứu quy chế, sổ tay sinh viên, chương trình đào tạo, biểu mẫu, thông báo và công văn
+    của Khoa Công nghệ Thông tin - Trường Đại học Nha Trang từ kho dữ liệu cục bộ (ChromaDB).
+    Luôn gọi công cụ này đầu tiên khi người dùng hỏi thông tin về Khoa hoặc Trường.
+    """
+    try:
+        docs = search_documents(query, k=5, expand_neighbors=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Lỗi khi truy vấn ChromaDB: %s", exc)
+        return f"Không thể truy vấn kho tài liệu cục bộ: {exc}"
+
+    if not docs:
+        return "Kho tài liệu cục bộ chưa có thông tin liên quan đến câu hỏi này."
+
+    blocks: list[str] = []
+    for i, doc in enumerate(docs, start=1):
+        source = str(doc.metadata.get("source_file", "Không rõ nguồn"))
+        _register_attachment(source)
+        blocks.append(f"[Đoạn {i} - Nguồn: {source}]\n{doc.page_content}")
+
+    return "\n\n---\n\n".join(blocks)
+
+
+@tool
+def web_search(query: str) -> str:
+    """
+    Tìm kiếm tin tức hoặc thông báo mới trên website chính thức của Trường Đại học Nha Trang
+    (ntu.edu.vn và khoacntt.ntu.edu.vn) khi kho tài liệu cục bộ chưa có thông tin.
+    """
+    try:
+        from ddgs import DDGS
+
+        scoped_query = f"{query} site:ntu.edu.vn"
+        with DDGS() as ddgs:
+            results = list(ddgs.text(scoped_query, max_results=5))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Web search không khả dụng (có thể đang offline): %s", exc)
+        return (
+            "Hiện tại không thể tìm kiếm trực tuyến (có thể máy đang mất kết nối Internet). "
+            "Hệ thống chỉ có thể trả lời từ kho tài liệu cục bộ đã nạp sẵn."
+        )
+
+    if not results:
+        return f"Không tìm thấy kết quả mới trên ntu.edu.vn cho từ khóa: '{query}'."
+
+    lines: list[str] = []
+    for idx, item in enumerate(results, start=1):
+        title = item.get("title", "Không có tiêu đề")
+        href = item.get("href", "")
+        body = item.get("body", "")
+        lines.append(f"{idx}. {title}\n   URL: {href}\n   Tóm tắt: {body}")
+    return "\n\n".join(lines)
+
+
+@tool
+def check_lecturer_schedule(lecturer_name: str = "", date: str = "") -> str:
+    """
+    CHỈ dùng công cụ này khi người dùng hỏi lịch rảnh/Office Hours của MỘT GIẢNG VIÊN CỤ THỂ
+    (ví dụ: thầy Hưng, cô Tâm) hoặc xem các lịch hẹn đã đặt với giảng viên.
+    KHÔNG dùng cho câu hỏi chung về giờ làm việc Văn phòng Khoa hay thủ tục hành chính.
+    """
+    oh_list = list_office_hours(lecturer_name or None)
+    appts = list_appointments(lecturer_name=lecturer_name or None, date_str=date or None)
+
+    parts: list[str] = []
+    if oh_list:
+        oh_lines = [
+            f"- {s['lecturer_name']} ({s['lecturer_email']}): {s['day_name']} "
+            f"{s['start_time']}–{s['end_time']} tại {s['room']}"
+            for s in oh_list
+        ]
+        parts.append("Lịch Office Hours cố định (đặt trong giờ này được tự động duyệt):\n" + "\n".join(oh_lines))
+    else:
+        parts.append(f"Chưa có thông tin Office Hours cho giảng viên '{lecturer_name}'.")
+
+    active_appts = [a for a in appts if a["status"] in {"Approved", "Pending"}]
+    if active_appts:
+        appt_lines = [
+            f"- #{a['id']} | {a['lecturer_name']} | {a['date']} {a['time_slot']} | "
+            f"SV: {a['student_name']} | Trạng thái: {a['status']}"
+            for a in active_appts[:10]
+        ]
+        parts.append("Các lịch hẹn đã có:\n" + "\n".join(appt_lines))
+    else:
+        parts.append("Hiện chưa có lịch hẹn nào bị trùng.")
+
+    return "\n\n".join(parts)
+
+
+@tool
+def book_appointment(
+    lecturer_name: str,
+    date: str,
+    time_slot: str,
+    reason: str,
+    student_name: str = "Sinh viên Khoa CNTT",
+    student_id: str = "",
+    student_email: str = "",
+) -> str:
+    """
+    Đặt lịch hẹn gặp giảng viên Khoa CNTT.
+    Tham số:
+    - lecturer_name: Tên giảng viên (ví dụ: Nguyễn Đình Hưng)
+    - date: Ngày hẹn định dạng YYYY-MM-DD (ví dụ: 2026-12-15)
+    - time_slot: Giờ hẹn định dạng HH:MM (ví dụ: 14:00)
+    - reason: Lý do cuộc hẹn
+    - student_name: Tên sinh viên đặt lịch
+    Nếu trùng giờ Office Hours cố định của giảng viên, lịch được tự động duyệt (Approved).
+    Nếu ngoài giờ Office Hours, lịch có trạng thái Pending chờ Giảng viên phê duyệt (HITL).
+    """
+    try:
+        record = create_appointment(
+            student_name=student_name,
+            lecturer_name=lecturer_name,
+            date_str=date,
+            time_slot=time_slot,
+            reason=reason,
+            student_id=student_id,
+            student_email=student_email,
+        )
+    except ValueError as exc:
+        return f"Không thể đặt lịch: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        return f"Lỗi khi lưu lịch hẹn (kiểm tra định dạng ngày YYYY-MM-DD và giờ HH:MM): {exc}"
+
+    status_vi = (
+        "ĐÃ TỰ ĐỘNG DUYỆT (Approved) vì nằm trong khung giờ Office Hours cố định"
+        if record["status"] == "Approved"
+        else "ĐANG CHỜ DUYỆT (Pending) — cần Giảng viên xác nhận trong tab Quản lý lịch hẹn"
+    )
+    return (
+        f"Đã ghi nhận lịch hẹn #{record['id']}:\n"
+        f"- Giảng viên: {record['lecturer_name']}\n"
+        f"- Sinh viên : {record['student_name']}\n"
+        f"- Thời gian : {record['date']} lúc {record['time_slot']}\n"
+        f"- Lý do     : {record['reason']}\n"
+        f"- Trạng thái: {status_vi}"
+    )
+
+
+def _decode_mime_header(raw_val: str | None) -> str:
+    if not raw_val:
+        return ""
+    decoded_parts = decode_header(raw_val)
+    result: list[str] = []
+    for part, charset in decoded_parts:
+        if isinstance(part, bytes):
+            result.append(part.decode(charset or "utf-8", errors="ignore"))
+        else:
+            result.append(part)
+    return "".join(result)
+
+
+def read_inbox_emails(limit: int = 5) -> list[dict[str, Any]]:
+    """Đọc các email mới nhất qua IMAP (hoặc trả về lịch sử cục bộ nếu chưa cấu hình App Password)."""
+    if not (settings.email_address and settings.email_app_password):
+        return [
+            {
+                "from": "he_thong@ntu.edu.vn (Mẫu cục bộ)",
+                "subject": "Chưa cấu hình EMAIL_ADDRESS / EMAIL_APP_PASSWORD trong .env",
+                "snippet": "Hệ thống đang chạy ở chế độ cục bộ. Bạn có thể thêm Google App Password vào backend/.env để đọc Gmail thật.",
+                "source": "local_demo",
+            }
+        ] + [
+            {
+                "from": settings.email_address,
+                "subject": item["subject"],
+                "snippet": item["body"][:200],
+                "source": item["status"],
+            }
+            for item in list_email_logs(limit=limit)
+        ]
+
+    emails: list[dict[str, Any]] = []
+    with imaplib.IMAP4_SSL("imap.gmail.com", timeout=10) as mail:
+        mail.login(settings.email_address, settings.email_app_password)
+        mail.select("INBOX")
+        _, data = mail.search(None, "ALL")
+        ids = (data[0] or b"").split()
+        for msg_id in reversed(ids[-limit:]):
+            _, msg_data = mail.fetch(msg_id, "(RFC822)")
+            raw_bytes = msg_data[0][1]
+            msg = message_from_bytes(raw_bytes)
+            sender = _decode_mime_header(msg.get("From"))
+            subject = _decode_mime_header(msg.get("Subject"))
+            body_text = ""
+            if msg.is_multipart():
+                for part in msg.walk():
+                    if part.get_content_type() == "text/plain":
+                        payload = part.get_payload(decode=True) or b""
+                        body_text = payload.decode(part.get_content_charset() or "utf-8", errors="ignore")
+                        break
+            else:
+                payload = msg.get_payload(decode=True) or b""
+                body_text = payload.decode(msg.get_content_charset() or "utf-8", errors="ignore")
+            emails.append(
+                {
+                    "from": sender,
+                    "subject": subject,
+                    "snippet": body_text.strip()[:300],
+                    "source": "gmail_imap",
+                }
+            )
+    return emails
+
+
+def send_smtp_email(recipient: str, subject: str, body: str) -> dict[str, Any]:
+    """Gửi email qua Gmail SMTP (App Password) hoặc lưu bản mô phỏng cục bộ nếu chưa cấu hình/offline."""
+    if not (settings.email_address and settings.email_app_password):
+        return log_email("outbound", recipient, subject, body, status="simulated")
+
+    msg = EmailMessage()
+    msg["From"] = settings.email_address
+    msg["To"] = recipient
+    msg["Subject"] = subject
+    msg.set_content(body)
+
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as smtp:
+        smtp.login(settings.email_address, settings.email_app_password)
+        smtp.send_message(msg)
+
+    return log_email("outbound", recipient, subject, body, status="sent")
+
+
+@tool
+def read_recent_emails(limit: int = 5) -> str:
+    """Đọc và liệt kê các email mới nhất trong hộp thư của Thư ký ảo để tóm tắt cho người dùng."""
+    try:
+        items = read_inbox_emails(limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        return f"Không thể đọc hộp thư trực tuyến (có thể đang offline hoặc sai App Password): {exc}"
+
+    if not items:
+        return "Hộp thư hiện đang trống."
+
+    lines = [
+        f"{i}. Từ: {e['from']}\n   Tiêu đề: {e['subject']}\n   Nội dung: {e['snippet']}"
+        for i, e in enumerate(items, start=1)
+    ]
+    return "\n\n".join(lines)
+
+
+@tool
+def send_email(recipient: str, subject: str, body: str) -> str:
+    """
+    Soạn và gửi email tới địa chỉ người nhận.
+    Nếu chưa cấu hình Gmail App Password trong .env, email sẽ được lưu ở chế độ mô phỏng cục bộ để kiểm thử.
+    """
+    try:
+        record = send_smtp_email(recipient=recipient, subject=subject, body=body)
+    except Exception as exc:  # noqa: BLE001
+        # Lưu lại vào log để không mất nội dung đã soạn khi mất mạng
+        log_email("outbound", recipient, subject, body, status="pending_review")
+        return f"Không thể gửi email trực tuyến ({exc}). Đã lưu bản nháp vào hệ thống cục bộ."
+
+    if record["status"] == "sent":
+        return f"Đã gửi email thành công tới {recipient} (Tiêu đề: {subject})."
+    return (
+        f"Đã lưu email ở chế độ mô phỏng cục bộ (chưa cấu hình Gmail App Password trong .env):\n"
+        f"- Người nhận: {recipient}\n- Tiêu đề: {subject}"
+    )
+
+
+ALL_AGENT_TOOLS = [
+    rag_search,
+    web_search,
+    check_lecturer_schedule,
+    book_appointment,
+    read_recent_emails,
+    send_email,
+]

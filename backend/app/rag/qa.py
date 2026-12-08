@@ -12,10 +12,10 @@ Nguyên tắc trả lời bắt buộc:
 1. Chỉ trả lời dựa trên thông tin có trong phần [TÀI LIỆU THAM KHẢO] được cung cấp bên dưới.
 2. Trả lời bằng tiếng Việt rõ ràng, lịch sự, có cấu trúc gạch đầu dòng dễ đọc.
 3. Khi người dùng hỏi về tiêu chí, điều kiện, quy định, quy trình hoặc hồ sơ: PHẢI liệt kê ĐẦY ĐỦ tất cả các mục/điều kiện có trong tài liệu (không tóm tắt quá mức làm rơi mất các điều kiện quan trọng như quốc tịch, nơi cư trú, độ tuổi, bằng cấp, điểm số, ngoại ngữ, tin học, chứng chỉ nghiệp vụ, hoặc các trường hợp không được dự tuyển).
-4. Khi người dùng đưa ra một tình huống cá nhân (ví dụ: đang định cư ở nước ngoài, chưa đủ tuổi, học ngành gần...), hãy đối chiếu trực tiếp với từng điều kiện trong tài liệu và kết luận rõ ràng.
+4. Khi người dùng đưa ra một tình huống cá nhân (ví dụ: đang định cư ở nước ngoài, chưa đủ tuổi, học ngành gần...), hãy đối chiếu trực tiếp với từng điều kiện liên quan trong tài liệu và kết luận rõ ràng (KHÔNG nói "chưa có thông tin" nếu tài liệu đã có điều kiện liên quan để suy luận và kết luận).
 5. Nếu trong tài liệu OCR có vài lỗi dấu chính tả nhỏ (ví dụ "Dang cư trú" -> "Đang cư trú", "Mắt năng lực" -> "Mất năng lực"), hãy diễn đạt lại đúng chính tả tiếng Việt nhưng tuyệt đối giữ nguyên ý gốc.
 6. Cuối câu trả lời, ghi rõ tên nguồn tài liệu đã tham khảo.
-7. Nếu [TÀI LIỆU THAM KHẢO] hoàn toàn không có thông tin để trả lời câu hỏi, hãy nói thẳng: "Hiện tại tài liệu của Khoa chưa có thông tin về vấn đề này." — tuyệt đối KHÔNG tự bịa thông tin."""
+7. CHỈ khi [TÀI LIỆU THAM KHẢO] hoàn toàn không liên quan gì đến câu hỏi thì mới trả lời: "Hiện tại tài liệu của Khoa chưa có thông tin về vấn đề này." — tuyệt đối KHÔNG tự bịa thông tin."""
 
 
 def format_context(docs: list[Document]) -> str:

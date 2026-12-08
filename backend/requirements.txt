@@ -21,6 +21,8 @@ pytesseract>=0.3.13
 python-docx>=1.1.2
 crawl4ai>=0.8.0
 
-# === Backend API ===
+# === Backend API & Agent Tools ===
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+ddgs>=9.0.0
