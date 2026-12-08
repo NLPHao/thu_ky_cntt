@@ -1,0 +1,29 @@
+# Python & Virtual Environment
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Environment & Secrets
+.env
+*.local
+
+# Local Databases & Raw Data
+backend/chroma_db/*
+!backend/chroma_db/.gitkeep
+backend/data_raw/*
+!backend/data_raw/.gitkeep
+*.db
+*.sqlite3
+
+# Frontend (Next.js)
+frontend/node_modules/
+frontend/.next/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+~$*
