@@ -1,0 +1,183 @@
+-- ==============================================================================
+-- CƠ SỞ DỮ LIỆU SQL SERVER (T-SQL): THƯ KÝ ẢO KHOA CNTT - ĐH NHA TRANG
+-- Dùng trực tiếp trong SQL Server Management Studio (SSMS) hoặc sqlcmd.
+-- Sau khi chạy, mở mục "Database Diagrams" trong SSMS để vẽ sơ đồ ERD 8 bảng.
+-- ==============================================================================
+
+IF DB_ID(N'ThuKyAoKhoaCNTT') IS NULL
+BEGIN
+    CREATE DATABASE ThuKyAoKhoaCNTT;
+END
+GO
+
+USE ThuKyAoKhoaCNTT;
+GO
+
+-- 1. Bảng người dùng (Sinh viên / Giảng viên / Quản trị Khoa)
+IF OBJECT_ID(N'dbo.users', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.users (
+        id          INT IDENTITY(1,1) PRIMARY KEY,
+        username    NVARCHAR(80)  NOT NULL UNIQUE,
+        full_name   NVARCHAR(150) NOT NULL,
+        email       NVARCHAR(150) NOT NULL UNIQUE,
+        role        NVARCHAR(30)  NOT NULL DEFAULT N'student', -- student | lecturer | admin
+        student_id  NVARCHAR(40)  NOT NULL DEFAULT N'',
+        department  NVARCHAR(150) NOT NULL DEFAULT N'Khoa Công nghệ Thông tin',
+        created_at  NVARCHAR(32)  NOT NULL
+    );
+END
+GO
+
+-- 2. Bảng khung giờ tiếp sinh viên cố định (Office Hours)
+IF OBJECT_ID(N'dbo.office_hours', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.office_hours (
+        id              INT IDENTITY(1,1) PRIMARY KEY,
+        lecturer_id     INT NULL,
+        lecturer_name   NVARCHAR(150) NOT NULL,
+        lecturer_email  NVARCHAR(150) NOT NULL,
+        day_of_week     INT           NOT NULL, -- 0=Thứ 2 .. 6=Chủ nhật
+        start_time      NVARCHAR(10)  NOT NULL, -- HH:MM
+        end_time        NVARCHAR(10)  NOT NULL, -- HH:MM
+        room            NVARCHAR(150) NOT NULL,
+        CONSTRAINT FK_office_hours_users FOREIGN KEY (lecturer_id) REFERENCES dbo.users(id)
+    );
+END
+GO
+
+-- 3. Bảng lịch hẹn gặp giảng viên (tự duyệt Office Hours / Pending HITL)
+IF OBJECT_ID(N'dbo.appointments', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.appointments (
+        id                INT IDENTITY(1,1) PRIMARY KEY,
+        student_user_id   INT NULL,
+        lecturer_user_id  INT NULL,
+        student_name      NVARCHAR(150) NOT NULL,
+        student_id        NVARCHAR(40)  NOT NULL DEFAULT N'',
+        student_email     NVARCHAR(150) NOT NULL DEFAULT N'',
+        lecturer_name     NVARCHAR(150) NOT NULL,
+        [date]            NVARCHAR(16)  NOT NULL, -- YYYY-MM-DD
+        time_slot         NVARCHAR(10)  NOT NULL, -- HH:MM
+        reason            NVARCHAR(MAX) NOT NULL,
+        status            NVARCHAR(20)  NOT NULL, -- Approved | Pending | Rejected
+        is_office_hours   INT           NOT NULL DEFAULT 0,
+        lecturer_note     NVARCHAR(MAX) NOT NULL DEFAULT N'',
+        created_at        NVARCHAR(32)  NOT NULL,
+        updated_at        NVARCHAR(32)  NOT NULL,
+        CONSTRAINT FK_appointments_student  FOREIGN KEY (student_user_id)  REFERENCES dbo.users(id),
+        CONSTRAINT FK_appointments_lecturer FOREIGN KEY (lecturer_user_id) REFERENCES dbo.users(id)
+    );
+    CREATE INDEX IX_appointments_date_status ON dbo.appointments([date], status);
+END
+GO
+
+-- 4. Bảng phiên trò chuyện bền vững (Chat Sessions)
+IF OBJECT_ID(N'dbo.chat_sessions', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.chat_sessions (
+        thread_id   NVARCHAR(100) PRIMARY KEY,
+        user_id     INT NULL,
+        role        NVARCHAR(30)  NOT NULL DEFAULT N'student',
+        title       NVARCHAR(200) NOT NULL DEFAULT N'Cuộc trò chuyện mới',
+        created_at  NVARCHAR(32)  NOT NULL,
+        updated_at  NVARCHAR(32)  NOT NULL,
+        CONSTRAINT FK_chat_sessions_users FOREIGN KEY (user_id) REFERENCES dbo.users(id)
+    );
+END
+GO
+
+-- 5. Bảng tin nhắn trò chuyện (Chat Messages)
+IF OBJECT_ID(N'dbo.chat_messages', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.chat_messages (
+        id                INT IDENTITY(1,1) PRIMARY KEY,
+        thread_id         NVARCHAR(100) NOT NULL,
+        sender            NVARCHAR(20)  NOT NULL, -- user | assistant
+        content           NVARCHAR(MAX) NOT NULL,
+        provider          NVARCHAR(100) NOT NULL DEFAULT N'',
+        tools_used_json   NVARCHAR(MAX) NOT NULL DEFAULT N'[]',
+        attachments_json  NVARCHAR(MAX) NOT NULL DEFAULT N'[]',
+        created_at        NVARCHAR(32)  NOT NULL,
+        CONSTRAINT FK_chat_messages_sessions FOREIGN KEY (thread_id)
+            REFERENCES dbo.chat_sessions(thread_id) ON DELETE CASCADE
+    );
+    CREATE INDEX IX_chat_messages_thread ON dbo.chat_messages(thread_id);
+END
+GO
+
+-- 6. Bảng siêu dữ liệu tài liệu RAG (liên kết tới file gốc trong backend/data_raw/ và ChromaDB)
+IF OBJECT_ID(N'dbo.rag_documents', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.rag_documents (
+        id           INT IDENTITY(1,1) PRIMARY KEY,
+        filename     NVARCHAR(255) NOT NULL UNIQUE,
+        file_path    NVARCHAR(MAX) NOT NULL DEFAULT N'',
+        file_type    NVARCHAR(20)  NOT NULL DEFAULT N'',
+        source_type  NVARCHAR(40)  NOT NULL DEFAULT N'local_file', -- upload | web_crawl | web_attachment | local_file
+        uploaded_by  NVARCHAR(120) NOT NULL DEFAULT N'Hệ thống',
+        size_kb      FLOAT         NOT NULL DEFAULT 0,
+        chunk_count  INT           NOT NULL DEFAULT 0,
+        used_ocr     BIT           NOT NULL DEFAULT 0,
+        updated_at   NVARCHAR(32)  NOT NULL
+    );
+END
+GO
+
+-- 7. Bảng nhật ký Email
+IF OBJECT_ID(N'dbo.email_logs', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.email_logs (
+        id          INT IDENTITY(1,1) PRIMARY KEY,
+        direction   NVARCHAR(30)  NOT NULL,
+        recipient   NVARCHAR(150) NOT NULL,
+        subject     NVARCHAR(255) NOT NULL,
+        body        NVARCHAR(MAX) NOT NULL,
+        status      NVARCHAR(30)  NOT NULL,
+        created_at  NVARCHAR(32)  NOT NULL
+    );
+END
+GO
+
+-- 8. Bảng trạng thái đồng bộ hệ thống (Auto-Crawl web Khoa CNTT)
+IF OBJECT_ID(N'dbo.sync_state', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.sync_state (
+        [key]       NVARCHAR(80)  PRIMARY KEY,
+        value       NVARCHAR(MAX) NOT NULL,
+        updated_at  NVARCHAR(32)  NOT NULL
+    );
+END
+GO
+
+-- ==============================================================================
+-- NẠP DỮ LIỆU MẪU BAN ĐẦU (CHỈ CHÈN NẾU BẢNG ĐANG TRỐNG)
+-- ==============================================================================
+IF NOT EXISTS (SELECT 1 FROM dbo.users)
+BEGIN
+    DECLARE @now NVARCHAR(32) = CONVERT(NVARCHAR(19), GETDATE(), 120);
+    INSERT INTO dbo.users (username, full_name, email, role, student_id, department, created_at)
+    VALUES
+        (N'sv_k65',    N'Nguyễn Lê Phi Hào', N'hao.nlp.65cntt@ntu.edu.vn', N'student',  N'65130812', N'Khoa Công nghệ Thông tin (K65)', @now),
+        (N'gv_hungnd', N'Nguyễn Đình Hưng',  N'hungnd@ntu.edu.vn',         N'lecturer', N'',         N'Khoa Công nghệ Thông tin',       @now),
+        (N'gv_khoatv', N'Trần Văn Khoa',     N'khoatv@ntu.edu.vn',         N'lecturer', N'',         N'Bộ môn Hệ thống thông tin',      @now),
+        (N'gv_tamltm', N'Lê Thị Minh Tâm',   N'tamltm@ntu.edu.vn',         N'lecturer', N'',         N'Bộ môn Khoa học máy tính',       @now);
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM dbo.office_hours)
+BEGIN
+    INSERT INTO dbo.office_hours (lecturer_id, lecturer_name, lecturer_email, day_of_week, start_time, end_time, room)
+    SELECT u.id, v.lecturer_name, v.lecturer_email, v.day_of_week, v.start_time, v.end_time, v.room
+    FROM (VALUES
+        (N'Nguyễn Đình Hưng', N'hungnd@ntu.edu.vn', 1, N'08:00', N'11:00', N'Phòng B2.04 (VP Khoa CNTT)'),
+        (N'Nguyễn Đình Hưng', N'hungnd@ntu.edu.vn', 3, N'14:00', N'16:30', N'Phòng B2.04 (VP Khoa CNTT)'),
+        (N'Trần Văn Khoa',    N'khoatv@ntu.edu.vn', 2, N'09:00', N'11:30', N'Phòng B2.05 (Bộ môn HTTT)'),
+        (N'Lê Thị Minh Tâm',  N'tamltm@ntu.edu.vn', 4, N'13:30', N'16:00', N'Phòng B2.06 (Bộ môn KHMT)')
+    ) AS v(lecturer_name, lecturer_email, day_of_week, start_time, end_time, room)
+    LEFT JOIN dbo.users u ON u.email = v.lecturer_email;
+END
+GO
+
+PRINT N'Khoi tao thanh cong CSDL ThuKyAoKhoaCNTT (8 bang + du lieu mau)!';
+GO
