@@ -13,18 +13,19 @@ GO
 USE ThuKyAoKhoaCNTT;
 GO
 
--- 1. Bảng người dùng (Sinh viên / Giảng viên / Quản trị Khoa)
+-- 1. Bảng người dùng (Quản trị Khoa / Giảng viên / Sinh viên Khoa CNTT)
 IF OBJECT_ID(N'dbo.users', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.users (
-        id          INT IDENTITY(1,1) PRIMARY KEY,
-        username    NVARCHAR(80)  NOT NULL UNIQUE,
-        full_name   NVARCHAR(150) NOT NULL,
-        email       NVARCHAR(150) NOT NULL UNIQUE,
-        role        NVARCHAR(30)  NOT NULL DEFAULT N'student', -- student | lecturer | admin
-        student_id  NVARCHAR(40)  NOT NULL DEFAULT N'',
-        department  NVARCHAR(150) NOT NULL DEFAULT N'Khoa Công nghệ Thông tin',
-        created_at  NVARCHAR(32)  NOT NULL
+        id            INT IDENTITY(1,1) PRIMARY KEY,
+        username      NVARCHAR(80)  NOT NULL UNIQUE,
+        full_name     NVARCHAR(150) NOT NULL,
+        email         NVARCHAR(150) NOT NULL UNIQUE,
+        password_hash NVARCHAR(255) NOT NULL DEFAULT N'',
+        role          NVARCHAR(30)  NOT NULL DEFAULT N'student', -- student | lecturer | admin
+        student_id    NVARCHAR(40)  NOT NULL DEFAULT N'',
+        department    NVARCHAR(150) NOT NULL DEFAULT N'Khoa Công nghệ Thông tin',
+        created_at    NVARCHAR(32)  NOT NULL
     );
 END
 GO
@@ -151,17 +152,21 @@ END
 GO
 
 -- ==============================================================================
--- NẠP DỮ LIỆU MẪU BAN ĐẦU (CHỈ CHÈN NẾU BẢNG ĐANG TRỐNG)
+-- NẠP DỮ LIỆU MẪU BAN ĐẦU (Mật khẩu băm sẽ được tự khởi tạo khi chạy Backend: ntu123456)
+-- Quy ước email:
+--   - Quản trị Khoa & Giảng viên : đuôi @ntu.edu.vn
+--   - Sinh viên Khoa CNTT        : đuôi cntt@ntu.edu.vn
 -- ==============================================================================
 IF NOT EXISTS (SELECT 1 FROM dbo.users)
 BEGIN
     DECLARE @now NVARCHAR(32) = CONVERT(NVARCHAR(19), GETDATE(), 120);
-    INSERT INTO dbo.users (username, full_name, email, role, student_id, department, created_at)
+    INSERT INTO dbo.users (username, full_name, email, password_hash, role, student_id, department, created_at)
     VALUES
-        (N'sv_k65',    N'Nguyễn Lê Phi Hào', N'hao.nlp.65cntt@ntu.edu.vn', N'student',  N'65130812', N'Khoa Công nghệ Thông tin (K65)', @now),
-        (N'gv_hungnd', N'Nguyễn Đình Hưng',  N'hungnd@ntu.edu.vn',         N'lecturer', N'',         N'Khoa Công nghệ Thông tin',       @now),
-        (N'gv_khoatv', N'Trần Văn Khoa',     N'khoatv@ntu.edu.vn',         N'lecturer', N'',         N'Bộ môn Hệ thống thông tin',      @now),
-        (N'gv_tamltm', N'Lê Thị Minh Tâm',   N'tamltm@ntu.edu.vn',         N'lecturer', N'',         N'Bộ môn Khoa học máy tính',       @now);
+        (N'admin_khoa', N'Quản trị Khoa CNTT', N'quantrikhoa@ntu.edu.vn',  N'', N'admin',    N'',         N'Văn phòng Khoa Công nghệ Thông tin', @now),
+        (N'gv_khoatv',  N'Trần Văn Khoa',      N'khoatv@ntu.edu.vn',       N'', N'lecturer', N'',         N'Bộ môn Hệ thống thông tin',          @now),
+        (N'gv_tamltm',  N'Lê Thị Minh Tâm',    N'tamltm@ntu.edu.vn',       N'', N'lecturer', N'',         N'Bộ môn Khoa học máy tính',           @now),
+        (N'gv_baopq',   N'Phạm Quốc Bảo',      N'baopq@ntu.edu.vn',        N'', N'lecturer', N'',         N'Bộ môn Kỹ thuật phần mềm',           @now),
+        (N'sv_an65',    N'Nguyễn Văn An',      N'an.nv.65cntt@ntu.edu.vn', N'', N'student',  N'65130001', N'Khoa Công nghệ Thông tin (K65)',     @now);
 END
 GO
 
@@ -170,10 +175,10 @@ BEGIN
     INSERT INTO dbo.office_hours (lecturer_id, lecturer_name, lecturer_email, day_of_week, start_time, end_time, room)
     SELECT u.id, v.lecturer_name, v.lecturer_email, v.day_of_week, v.start_time, v.end_time, v.room
     FROM (VALUES
-        (N'Nguyễn Đình Hưng', N'hungnd@ntu.edu.vn', 1, N'08:00', N'11:00', N'Phòng B2.04 (VP Khoa CNTT)'),
-        (N'Nguyễn Đình Hưng', N'hungnd@ntu.edu.vn', 3, N'14:00', N'16:30', N'Phòng B2.04 (VP Khoa CNTT)'),
-        (N'Trần Văn Khoa',    N'khoatv@ntu.edu.vn', 2, N'09:00', N'11:30', N'Phòng B2.05 (Bộ môn HTTT)'),
-        (N'Lê Thị Minh Tâm',  N'tamltm@ntu.edu.vn', 4, N'13:30', N'16:00', N'Phòng B2.06 (Bộ môn KHMT)')
+        (N'Trần Văn Khoa',   N'khoatv@ntu.edu.vn', 1, N'08:00', N'11:00', N'Phòng B2.05 (Bộ môn HTTT)'),
+        (N'Trần Văn Khoa',   N'khoatv@ntu.edu.vn', 3, N'14:00', N'16:30', N'Phòng B2.05 (Bộ môn HTTT)'),
+        (N'Lê Thị Minh Tâm', N'tamltm@ntu.edu.vn', 2, N'09:00', N'11:30', N'Phòng B2.06 (Bộ môn KHMT)'),
+        (N'Phạm Quốc Bảo',   N'baopq@ntu.edu.vn',  4, N'13:30', N'16:00', N'Phòng B2.07 (Bộ môn KTPM)')
     ) AS v(lecturer_name, lecturer_email, day_of_week, start_time, end_time, room)
     LEFT JOIN dbo.users u ON u.email = v.lecturer_email;
 END

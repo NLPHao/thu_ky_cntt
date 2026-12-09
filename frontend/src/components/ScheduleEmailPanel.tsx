@@ -31,7 +31,7 @@ import {
   fetchAppointments,
   fetchEmails,
   fetchOfficeHours,
-  getFullUrl,
+  getAuthorizedDownloadUrl,
   reviewAppointment,
   sendEmailApi,
 } from "@/lib/api";
@@ -51,17 +51,20 @@ export default function ScheduleEmailPanel({
   const [reviewNotes, setReviewNotes] = useState<Record<number, string>>({});
   const [loadingAppts, setLoadingAppts] = useState(false);
 
-  // Booking form state
-  const [lecturerName, setLecturerName] = useState("Nguyễn Đình Hưng");
+  // Form tạo lịch hẹn (cho Quản trị Khoa / Giảng viên ghi nhận trực tiếp)
+  const [studentName, setStudentName] = useState("Nguyễn Văn An");
+  const [lecturerName, setLecturerName] = useState(
+    activeUser.role === "lecturer" ? activeUser.full_name : "Trần Văn Khoa"
+  );
   const [apptDate, setApptDate] = useState("2026-12-18");
   const [apptTime, setApptTime] = useState("15:00");
   const [apptReason, setApptReason] = useState("");
   const [bookingBusy, setBookingBusy] = useState(false);
 
-  // Email state
+  // Hộp thư
   const [inbox, setInbox] = useState<EmailInboxItem[]>([]);
   const [emailLogs, setEmailLogs] = useState<EmailLogItem[]>([]);
-  const [mailTo, setMailTo] = useState("hungnd@ntu.edu.vn");
+  const [mailTo, setMailTo] = useState("khoatv@ntu.edu.vn");
   const [mailSubject, setMailSubject] = useState("");
   const [mailBody, setMailBody] = useState("");
   const [sendingMail, setSendingMail] = useState(false);
@@ -93,7 +96,7 @@ export default function ScheduleEmailPanel({
       setInbox(res.inbox);
       setEmailLogs(res.logs);
     } catch {
-      // ignore if backend offline
+      // ignore
     }
   };
 
@@ -101,7 +104,7 @@ export default function ScheduleEmailPanel({
     loadSchedule(statusFilter);
     loadEmails();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter]);
+  }, [statusFilter, activeUser.id]);
 
   const handleBook = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,10 +113,7 @@ export default function ScheduleEmailPanel({
     setFeedback(null);
     try {
       const res = await createAppointment({
-        student_name: activeUser.full_name,
-        student_id: activeUser.student_id,
-        student_email: activeUser.email,
-        student_user_id: activeUser.id,
+        student_name: studentName.trim() || "Sinh viên Khoa CNTT",
         lecturer_name: lecturerName,
         date: apptDate,
         time_slot: apptTime,
@@ -124,15 +124,15 @@ export default function ScheduleEmailPanel({
         type: "ok",
         text:
           res.item.status === "Approved"
-            ? `Đã đặt lịch #${res.item.id} — Tự động duyệt (Approved) theo lịch Office Hours!`
-            : `Đã gửi yêu cầu lịch #${res.item.id} — Đang chờ Giảng viên duyệt (Pending HITL).`,
+            ? `Đã tạo lịch hẹn #${res.item.id} — Tự động xác nhận theo khung giờ tiếp sinh viên cố định.`
+            : `Đã tạo lịch hẹn #${res.item.id} — Trạng thái đang chờ phê duyệt.`,
       });
       await loadSchedule(statusFilter);
       onAppointmentsUpdated?.();
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Đặt lịch thất bại.",
+        text: err instanceof Error ? err.message : "Không thể tạo lịch hẹn.",
       });
     } finally {
       setBookingBusy(false);
@@ -144,18 +144,24 @@ export default function ScheduleEmailPanel({
     try {
       await reviewAppointment(id, {
         decision,
-        lecturer_note: reviewNotes[id] || (decision === "Approved" ? "Đồng ý gặp đúng giờ." : "Thầy bận khung giờ này, vui lòng chọn giờ khác."),
+        lecturer_note:
+          reviewNotes[id] ||
+          (decision === "Approved"
+            ? "Đồng ý tiếp sinh viên đúng giờ hẹn."
+            : "Giảng viên bận khung giờ này, vui lòng đăng ký lại thời gian khác."),
       });
       setFeedback({
         type: "ok",
-        text: `Đã cập nhật lịch hẹn #${id} sang trạng thái ${decision === "Approved" ? "Đã duyệt" : "Từ chối"}.`,
+        text: `Đã cập nhật lịch hẹn #${id} sang trạng thái ${
+          decision === "Approved" ? "Đã duyệt" : "Từ chối"
+        }.`,
       });
       await loadSchedule(statusFilter);
       onAppointmentsUpdated?.();
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Không thể duyệt lịch hẹn.",
+        text: err instanceof Error ? err.message : "Không thể phê duyệt lịch hẹn.",
       });
     }
   };
@@ -177,14 +183,14 @@ export default function ScheduleEmailPanel({
         type: "ok",
         text:
           res.item.status === "sent"
-            ? `Đã gửi email thành công tới ${res.item.recipient}.`
-            : `Đã lưu email vào SQL ở chế độ mô phỏng cục bộ (chưa cấu hình Gmail App Password).`,
+            ? `Đã gửi thư thành công tới ${res.item.recipient}.`
+            : `Đã lưu bản thư vào nhật ký hộp thư nội bộ của hệ thống.`,
       });
       await loadEmails();
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Gửi email thất bại.",
+        text: err instanceof Error ? err.message : "Gửi thư không thành công.",
       });
     } finally {
       setSendingMail(false);
@@ -202,7 +208,7 @@ export default function ScheduleEmailPanel({
     if (status === "Pending") {
       return (
         <Badge className="border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-50">
-          <Clock className="mr-1 h-3 w-3" /> Chờ duyệt (HITL)
+          <Clock className="mr-1 h-3 w-3" /> Chờ duyệt
         </Badge>
       );
     }
@@ -231,25 +237,24 @@ export default function ScheduleEmailPanel({
         <TabsList className="mb-3">
           <TabsTrigger value="appointments" className="gap-1.5">
             <Calendar className="h-4 w-4" />
-            Lịch hẹn &amp; Duyệt HITL ({appointments.length})
+            Quản lý Lịch hẹn ({appointments.length})
           </TabsTrigger>
           <TabsTrigger value="emails" className="gap-1.5">
             <Mail className="h-4 w-4" />
-            Quản lý Email ({emailLogs.length})
+            Quản lý Hộp thư ({emailLogs.length})
           </TabsTrigger>
         </TabsList>
 
-        {/* TAB CON 1: LỊCH HẸN & HITL */}
         <TabsContent value="appointments" className="space-y-4">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            {/* Cột trái: Office Hours + Form đặt lịch */}
+            {/* Cột trái: Khung giờ tiếp sinh viên + Ghi nhận lịch nhanh */}
             <div className="space-y-4 lg:col-span-5">
               <Card className="p-4">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Khung giờ tiếp sinh viên cố định (Office Hours)
+                  Lịch tiếp sinh viên cố định (Office Hours)
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Đặt lịch trong khung giờ này được hệ thống tự động duyệt ngay.
+                  Các lịch đặt trong khung giờ cố định được hệ thống xác nhận tự động.
                 </p>
                 <div className="mt-3 space-y-2">
                   {officeHours.map((slot) => (
@@ -274,17 +279,28 @@ export default function ScheduleEmailPanel({
               <Card className="p-4">
                 <div className="mb-3 flex items-center gap-2">
                   <CalendarPlus className="h-4 w-4 text-[#0B3B68]" />
-                  <h3 className="text-sm font-semibold text-slate-900">Đặt lịch hẹn nhanh</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">Ghi nhận lịch hẹn mới</h3>
                 </div>
                 <form onSubmit={handleBook} className="space-y-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Giảng viên
+                      Họ tên sinh viên
+                    </label>
+                    <Input
+                      value={studentName}
+                      onChange={(e) => setStudentName(e.target.value)}
+                      placeholder="Nguyễn Văn An"
+                      className="text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-700">
+                      Giảng viên tiếp nhận
                     </label>
                     <Input
                       value={lecturerName}
                       onChange={(e) => setLecturerName(e.target.value)}
-                      placeholder="VD: Nguyễn Đình Hưng"
+                      placeholder="Trần Văn Khoa"
                       className="text-sm"
                     />
                   </div>
@@ -314,12 +330,12 @@ export default function ScheduleEmailPanel({
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Lý do cuộc hẹn
+                      Nội dung trao đổi
                     </label>
                     <Textarea
                       value={apptReason}
                       onChange={(e) => setApptReason(e.target.value)}
-                      placeholder="VD: Xin ý kiến về báo cáo Thực tập chuyên ngành K65..."
+                      placeholder="VD: Trao đổi về tiến độ đồ án chuyên ngành..."
                       className="min-h-[72px] text-sm"
                     />
                   </div>
@@ -329,38 +345,45 @@ export default function ScheduleEmailPanel({
                     className="w-full bg-[#0B3B68] hover:bg-[#092E52]"
                   >
                     {bookingBusy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-                    Gửi yêu cầu đặt lịch
+                    Lưu lịch hẹn
                   </Button>
                 </form>
               </Card>
             </div>
 
-            {/* Cột phải: Danh sách lịch hẹn + Duyệt HITL cho Giảng viên */}
+            {/* Cột phải: Danh sách lịch hẹn & Phê duyệt */}
             <Card className="p-4 lg:col-span-7">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">
-                    Danh sách lịch hẹn (SQL Server)
+                    {activeUser.role === "admin"
+                      ? "Toàn bộ lịch hẹn của Khoa"
+                      : `Lịch hẹn của giảng viên ${activeUser.full_name}`}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {activeUser.role === "lecturer"
-                      ? "Bạn đang ở vai trò Giảng viên — có thể bấm Phê duyệt hoặc Từ chối lịch Pending."
-                      : "Chuyển sang vai trò Giảng viên ở góc trên phải để duyệt các lịch đang Pending."}
+                    Xem chi tiết và phê duyệt hoặc từ chối các yêu cầu đang chờ duyệt.
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  {(["ALL", "Pending", "Approved", "Rejected"] as const).map((st) => (
+                  {(
+                    [
+                      { key: "ALL", label: "Tất cả" },
+                      { key: "Pending", label: "Chờ duyệt" },
+                      { key: "Approved", label: "Đã duyệt" },
+                      { key: "Rejected", label: "Từ chối" },
+                    ] as const
+                  ).map((st) => (
                     <button
-                      key={st}
+                      key={st.key}
                       type="button"
-                      onClick={() => setStatusFilter(st)}
+                      onClick={() => setStatusFilter(st.key)}
                       className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                        statusFilter === st
+                        statusFilter === st.key
                           ? "bg-[#0B3B68] text-white"
                           : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                       }`}
                     >
-                      {st === "ALL" ? "Tất cả" : st}
+                      {st.label}
                     </button>
                   ))}
                   <Button
@@ -378,7 +401,7 @@ export default function ScheduleEmailPanel({
               <div className="space-y-3">
                 {appointments.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
-                    Chưa có lịch hẹn nào theo bộ lọc hiện tại.
+                    Hiện chưa có lịch hẹn nào theo bộ lọc này.
                   </div>
                 ) : (
                   appointments.map((appt) => (
@@ -398,7 +421,7 @@ export default function ScheduleEmailPanel({
                             )}
                           </div>
                           <p className="mt-1 text-xs text-slate-600">
-                            Gặp <strong>{appt.lecturer_name}</strong> •{" "}
+                            Giảng viên: <strong>{appt.lecturer_name}</strong> •{" "}
                             <strong>
                               {appt.date} lúc {appt.time_slot}
                             </strong>
@@ -413,7 +436,6 @@ export default function ScheduleEmailPanel({
                         {statusBadge(appt.status)}
                       </div>
 
-                      {/* Nút đồng bộ Google Calendar cho lịch Approved */}
                       {appt.status === "Approved" && (
                         <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-2.5">
                           <a
@@ -423,29 +445,28 @@ export default function ScheduleEmailPanel({
                             className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
-                            Thêm vào Google Calendar
+                            Lưu vào Google Calendar
                           </a>
                           <a
-                            href={getFullUrl(appt.ics_url)}
+                            href={getAuthorizedDownloadUrl(appt.ics_url)}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
                           >
                             <Download className="h-3.5 w-3.5" />
-                            Tải file lịch .ics
+                            Tải tệp lịch (.ics)
                           </a>
                         </div>
                       )}
 
-                      {/* Khu vực Human-in-the-Loop duyệt lịch cho Giảng viên */}
-                      {appt.status === "Pending" && activeUser.role === "lecturer" && (
-                        <div className="mt-3 space-y-2 border-t border-amber-100 bg-amber-50/50 p-2.5 rounded-lg">
+                      {appt.status === "Pending" && (
+                        <div className="mt-3 space-y-2 rounded-lg border border-amber-100 bg-amber-50/50 p-2.5">
                           <Input
                             value={reviewNotes[appt.id] || ""}
                             onChange={(e) =>
                               setReviewNotes((prev) => ({ ...prev, [appt.id]: e.target.value }))
                             }
-                            placeholder="Ghi chú phản hồi của Giảng viên (tùy chọn)..."
+                            placeholder="Nhập ghi chú phản hồi (tùy chọn)..."
                             className="bg-white text-xs"
                           />
                           <div className="flex gap-2">
@@ -455,7 +476,7 @@ export default function ScheduleEmailPanel({
                               className="bg-emerald-600 text-xs hover:bg-emerald-700"
                             >
                               <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
-                              Phê duyệt lịch
+                              Phê duyệt
                             </Button>
                             <Button
                               size="sm"
@@ -477,11 +498,10 @@ export default function ScheduleEmailPanel({
           </div>
         </TabsContent>
 
-        {/* TAB CON 2: EMAIL */}
         <TabsContent value="emails">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <Card className="p-4 lg:col-span-5">
-              <h3 className="mb-3 text-sm font-semibold text-slate-900">Soạn &amp; Gửi Email</h3>
+              <h3 className="mb-3 text-sm font-semibold text-slate-900">Soạn &amp; Gửi thư</h3>
               <form onSubmit={handleSendMail} className="space-y-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-700">Người nhận</label>
@@ -489,7 +509,7 @@ export default function ScheduleEmailPanel({
                     type="email"
                     value={mailTo}
                     onChange={(e) => setMailTo(e.target.value)}
-                    placeholder="hungnd@ntu.edu.vn"
+                    placeholder="khoatv@ntu.edu.vn"
                     className="text-sm"
                   />
                 </div>
@@ -498,7 +518,7 @@ export default function ScheduleEmailPanel({
                   <Input
                     value={mailSubject}
                     onChange={(e) => setMailSubject(e.target.value)}
-                    placeholder="Báo cáo tiến độ Thực tập chuyên ngành tuần 3"
+                    placeholder="Thông báo lịch họp chuyên môn"
                     className="text-sm"
                   />
                 </div>
@@ -521,16 +541,14 @@ export default function ScheduleEmailPanel({
                   ) : (
                     <Send className="mr-1.5 h-4 w-4" />
                   )}
-                  Gửi Email
+                  Gửi thư
                 </Button>
               </form>
             </Card>
 
             <Card className="p-4 lg:col-span-7">
               <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Hộp thư &amp; Nhật ký Email (SQL Server)
-                </h3>
+                <h3 className="text-sm font-semibold text-slate-900">Hộp thư &amp; Nhật ký gửi thư</h3>
                 <Button size="sm" variant="outline" onClick={loadEmails} className="h-7 text-xs">
                   <RefreshCw className="mr-1 h-3 w-3" /> Làm mới
                 </Button>
@@ -543,9 +561,6 @@ export default function ScheduleEmailPanel({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-slate-900">{item.subject}</span>
-                      <Badge variant="outline" className="text-[10px]">
-                        {item.source}
-                      </Badge>
                     </div>
                     <p className="mt-0.5 text-[11px] text-slate-500">
                       Từ: {item.from} {item.to ? `→ ${item.to}` : ""}

@@ -148,7 +148,7 @@ def web_search(query: str) -> str:
 def check_lecturer_schedule(lecturer_name: str = "", date: str = "") -> str:
     """
     CHỈ dùng công cụ này khi người dùng hỏi lịch rảnh/Office Hours của MỘT GIẢNG VIÊN CỤ THỂ
-    (ví dụ: thầy Hưng, cô Tâm) hoặc xem các lịch hẹn đã đặt với giảng viên.
+    (ví dụ: thầy Khoa, cô Tâm, thầy Bảo) hoặc xem các lịch hẹn đã đặt với giảng viên.
     KHÔNG dùng cho câu hỏi chung về giờ làm việc Văn phòng Khoa hay thủ tục hành chính.
     """
     oh_list = list_office_hours(lecturer_name or None)
@@ -195,7 +195,7 @@ def book_appointment(
     """
     Đặt lịch hẹn gặp giảng viên Khoa CNTT.
     Tham số:
-    - lecturer_name: Tên giảng viên (ví dụ: Nguyễn Đình Hưng)
+    - lecturer_name: Tên giảng viên (ví dụ: Trần Văn Khoa)
     - date: Ngày hẹn định dạng YYYY-MM-DD (ví dụ: 2026-12-15)
     - time_slot: Giờ hẹn định dạng HH:MM (ví dụ: 09:00, 14:00)
     - reason: Lý do cuộc hẹn

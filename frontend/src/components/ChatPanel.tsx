@@ -6,7 +6,6 @@ import remarkGfm from "remark-gfm";
 import {
   Bot,
   CalendarClock,
-  Cpu,
   Download,
   FileText,
   Globe,
@@ -15,7 +14,6 @@ import {
   MessageSquarePlus,
   Search,
   Send,
-  Sparkles,
   Trash2,
   User,
 } from "lucide-react";
@@ -27,12 +25,11 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   ChatMessageItem,
   ChatSessionItem,
-  LlmMode,
   UserAccount,
   deleteChatSession,
   fetchChatMessages,
   fetchChatSessions,
-  getFullUrl,
+  getAuthorizedDownloadUrl,
   sendChat,
 } from "@/lib/api";
 
@@ -41,26 +38,29 @@ interface ChatPanelProps {
   onActivityChange?: () => void;
 }
 
-const TOOL_LABELS: Record<string, { label: string; icon: React.ReactNode }> = {
-  rag_search: { label: "Tra cứu tài liệu Khoa (RAG)", icon: <Search className="h-3 w-3" /> },
-  web_search: { label: "Tìm tin mới trên NTU", icon: <Globe className="h-3 w-3" /> },
-  check_lecturer_schedule: { label: "Kiểm tra lịch giảng viên", icon: <CalendarClock className="h-3 w-3" /> },
-  book_appointment: { label: "Đặt lịch hẹn SQL", icon: <CalendarClock className="h-3 w-3" /> },
-  read_recent_emails: { label: "Đọc hộp thư Email", icon: <Mail className="h-3 w-3" /> },
-  send_email: { label: "Soạn & gửi Email", icon: <Mail className="h-3 w-3" /> },
+const ACTION_LABELS: Record<string, { label: string; icon: React.ReactNode }> = {
+  rag_search: { label: "Đã tra cứu tài liệu Khoa", icon: <Search className="h-3 w-3" /> },
+  web_search: { label: "Đã tìm tin trên cổng NTU", icon: <Globe className="h-3 w-3" /> },
+  check_lecturer_schedule: {
+    label: "Đã kiểm tra lịch giảng viên",
+    icon: <CalendarClock className="h-3 w-3" />,
+  },
+  book_appointment: { label: "Đã ghi nhận lịch hẹn", icon: <CalendarClock className="h-3 w-3" /> },
+  read_recent_emails: { label: "Đã kiểm tra hộp thư", icon: <Mail className="h-3 w-3" /> },
+  send_email: { label: "Đã xử lý gửi thư", icon: <Mail className="h-3 w-3" /> },
 };
 
 const STUDENT_PROMPTS = [
   "Thủ tục xin giấy giới thiệu thực tập nộp ở đâu và mất bao lâu?",
   "Tôi đang định cư ở nước ngoài, tôi có đủ điều kiện dự tuyển giảng viên ĐH Nha Trang 2026 không?",
-  "Kiểm tra giúp mình lịch Office Hours của thầy Nguyễn Đình Hưng.",
-  "Đặt lịch hẹn gặp thầy Nguyễn Đình Hưng vào 15:00 ngày 2026-12-18 để hỏi về đề tài thực tập K65.",
+  "Kiểm tra giúp mình lịch tiếp sinh viên cố định của thầy Trần Văn Khoa.",
+  "Đặt lịch hẹn gặp thầy Trần Văn Khoa vào 15:00 ngày 2026-12-18 để hỏi về đề tài thực tập.",
 ];
 
-const LECTURER_PROMPTS = [
-  "Kiểm tra giúp tôi danh sách lịch hẹn hiện có của giảng viên Nguyễn Đình Hưng.",
+const STAFF_PROMPTS = [
+  "Kiểm tra danh sách lịch hẹn hiện có của giảng viên Trần Văn Khoa.",
   "Tóm tắt thông tin chương trình thực tập TMA Solutions Bình Định đợt tháng 01/2027.",
-  "Đọc và tóm tắt giúp tôi các email mới nhất trong hộp thư.",
+  "Đọc và tóm tắt các thư mới nhất trong hộp thư.",
   "Cho tôi xem các tiêu chí tuyển dụng giảng viên CNTT năm 2026 (mã số 30 và 31).",
 ];
 
@@ -73,17 +73,16 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
   const [currentThreadId, setCurrentThreadId] = useState<string>("");
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [input, setInput] = useState("");
-  const [llmMode, setLlmMode] = useState<LlmMode>("local");
   const [isSending, setIsSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const loadSessions = async () => {
     try {
-      const data = await fetchChatSessions(activeUser.id);
+      const data = await fetchChatSessions();
       setSessions(data.items);
     } catch {
-      // Backend might be offline; error handled on send
+      // handled on action
     }
   };
 
@@ -106,7 +105,7 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
       const data = await fetchChatMessages(threadId);
       setMessages(data.items);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không tải được lịch sử chat.");
+      setErrorMsg(err instanceof Error ? err.message : "Không tải được lịch sử hội thoại.");
     }
   };
 
@@ -125,7 +124,7 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
       }
       await loadSessions();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Không thể xóa phiên chat.");
+      setErrorMsg(err instanceof Error ? err.message : "Không thể xóa hội thoại.");
     }
   };
 
@@ -151,15 +150,11 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
       const resp = await sendChat({
         message: text,
         thread_id: activeThread,
-        role: activeUser.role,
-        user_id: activeUser.id,
-        mode: llmMode,
       });
 
       const assistantMsg: ChatMessageItem = {
         sender: "assistant",
         content: resp.reply,
-        provider: resp.provider,
         tools_used: resp.tools_used,
         attachments: resp.attachments,
         created_at: new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
@@ -169,25 +164,29 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
       onActivityChange?.();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "Không kết nối được tới Backend FastAPI (http://127.0.0.1:8000)."
+        err instanceof Error ? err.message : "Hệ thống tạm thời chưa phản hồi, vui lòng thử lại."
       );
     } finally {
       setIsSending(false);
     }
   };
 
-  const suggestions = activeUser.role === "lecturer" ? LECTURER_PROMPTS : STUDENT_PROMPTS;
+  const suggestions = activeUser.role === "student" ? STUDENT_PROMPTS : STAFF_PROMPTS;
+  const roleLabel =
+    activeUser.role === "admin"
+      ? "Quản trị Khoa"
+      : activeUser.role === "lecturer"
+      ? "Giảng viên"
+      : "Sinh viên Khoa CNTT";
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      {/* Sidebar lịch sử chat bền vững (SQL Server) */}
-      <Card className="flex flex-col gap-3 p-3.5 lg:col-span-3 lg:h-[74vh]">
+      {/* Sidebar lịch sử hội thoại */}
+      <Card className="flex flex-col gap-3 p-3.5 lg:col-span-3 lg:h-[75vh]">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-slate-800">Lịch sử hội thoại</h2>
-            <p className="text-xs text-slate-500">Lưu bền vững trong SQL</p>
+            <p className="text-xs text-slate-500">Các cuộc trò chuyện của bạn</p>
           </div>
           <Button size="sm" onClick={handleNewChat} className="bg-[#0B3B68] hover:bg-[#092E52]">
             <MessageSquarePlus className="mr-1.5 h-3.5 w-3.5" />
@@ -198,7 +197,7 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
         <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
           {sessions.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-              Chưa có cuộc trò chuyện nào được lưu cho tài khoản này.
+              Chưa có cuộc trò chuyện nào được lưu.
             </div>
           ) : (
             sessions.map((s) => {
@@ -222,7 +221,7 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
                   <button
                     type="button"
                     onClick={(e) => handleDeleteSession(e, s.thread_id)}
-                    title="Xóa phiên chat"
+                    title="Xóa hội thoại"
                     className="rounded p-1 text-slate-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -232,47 +231,10 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
             })
           )}
         </div>
-
-        {/* Bộ chọn chế độ Local-First AI */}
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-          <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-700">
-            <Cpu className="h-3.5 w-3.5 text-[#0B3B68]" />
-            Chế độ bộ não AI
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            {(
-              [
-                { key: "local", label: "Local AI" },
-                { key: "hybrid", label: "Hybrid" },
-                { key: "cloud", label: "Cloud" },
-              ] as { key: LlmMode; label: string }[]
-            ).map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => setLlmMode(opt.key)}
-                className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                  llmMode === opt.key
-                    ? "bg-[#0B3B68] text-white shadow-xs"
-                    : "bg-white text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <p className="mt-1.5 text-[11px] text-slate-500">
-            {llmMode === "local"
-              ? "100% cục bộ (Ollama qwen2.5:3b), bảo mật & chạy offline."
-              : llmMode === "hybrid"
-              ? "Ưu tiên Local Ollama, chỉ dùng Groq khi Ollama lỗi."
-              : "Chế độ đối chứng Groq Cloud, lỗi tự về Local Ollama."}
-          </p>
-        </div>
       </Card>
 
       {/* Khung trò chuyện chính */}
-      <Card className="flex flex-col overflow-hidden lg:col-span-9 lg:h-[74vh]">
+      <Card className="flex flex-col overflow-hidden lg:col-span-9 lg:h-[75vh]">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B3B68] text-white">
@@ -283,16 +245,15 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
                 Thư ký ảo Khoa Công nghệ Thông tin — ĐH Nha Trang
               </h2>
               <p className="text-xs text-slate-500">
-                Đang trò chuyện với tư cách:{" "}
+                Tài khoản:{" "}
                 <span className="font-medium text-slate-700">
-                  {activeUser.full_name} ({activeUser.role === "lecturer" ? "Giảng viên" : "Sinh viên"})
+                  {activeUser.full_name} ({roleLabel})
                 </span>
               </p>
             </div>
           </div>
-          <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700">
-            <Sparkles className="mr-1 h-3 w-3" />
-            LangGraph Agent • 4 Tools
+          <Badge variant="outline" className="border-sky-200 bg-sky-50 text-sky-800">
+            Hỗ trợ học vụ trực tuyến
           </Badge>
         </div>
 
@@ -307,7 +268,7 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
                 Xin chào {activeUser.full_name}! Tôi có thể hỗ trợ gì hôm nay?
               </h3>
               <p className="mt-1 max-w-lg text-sm text-slate-500">
-                Tôi chạy 100% Local AI trên máy, có thể tra cứu tài liệu & công văn PDF Khoa CNTT, gửi kèm file gốc để tải, kiểm tra lịch rảnh, đặt lịch hẹn và đọc/soạn email.
+                Tôi hỗ trợ tra cứu thông báo, quy chế, biểu mẫu của Khoa CNTT kèm tải tệp tài liệu gốc, kiểm tra lịch tiếp sinh viên, đặt lịch hẹn giảng viên và hỗ trợ thông tin hộp thư.
               </p>
 
               <div className="mt-5 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
@@ -338,13 +299,13 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
                   )}
 
                   <div className={`max-w-[85%] space-y-2 ${isUser ? "items-end" : "items-start"}`}>
-                    {/* Badge hiển thị Tool đã gọi + Provider */}
-                    {!isUser && ((msg.tools_used && msg.tools_used.length > 0) || msg.provider) && (
+                    {/* Nhãn trạng thái tác vụ thân thiện (không chứa tên công nghệ) */}
+                    {!isUser && msg.tools_used && msg.tools_used.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {msg.tools_used?.map((toolName) => {
-                          const meta = TOOL_LABELS[toolName] || {
-                            label: toolName,
-                            icon: <Sparkles className="h-3 w-3" />,
+                        {msg.tools_used.map((toolName) => {
+                          const meta = ACTION_LABELS[toolName] || {
+                            label: "Đã xử lý yêu cầu",
+                            icon: <Search className="h-3 w-3" />,
                           };
                           return (
                             <Badge
@@ -357,9 +318,6 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
                             </Badge>
                           );
                         })}
-                        {msg.provider && (
-                          <span className="text-[11px] text-slate-400">• {msg.provider}</span>
-                        )}
                       </div>
                     )}
 
@@ -380,13 +338,13 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
                       )}
                     </div>
 
-                    {/* Thẻ file đính kèm gốc bấm tải trực tiếp */}
+                    {/* Thẻ tệp đính kèm gốc bấm tải trực tiếp */}
                     {!isUser && msg.attachments && msg.attachments.length > 0 && (
                       <div className="flex flex-wrap gap-2 pt-0.5">
                         {msg.attachments.map((att) => (
                           <a
                             key={att.filename}
-                            href={getFullUrl(att.download_url)}
+                            href={getAuthorizedDownloadUrl(att.download_url)}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-2 rounded-xl border border-[#0B3B68]/25 bg-[#0B3B68]/5 px-3 py-1.5 text-xs font-medium text-[#0B3B68] transition hover:bg-[#0B3B68]/10"
@@ -411,7 +369,6 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
             })
           )}
 
-          {/* Trạng thái đang gọi AI Agent & Tool */}
           {isSending && (
             <div className="flex items-start gap-3">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B3B68] text-white">
@@ -419,16 +376,14 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
               </div>
               <div className="flex items-center gap-2.5 rounded-2xl border border-sky-200 bg-sky-50/80 px-4 py-2.5 text-xs text-sky-900">
                 <Loader2 className="h-4 w-4 animate-spin text-[#0B3B68]" />
-                <span>
-                  Thư ký ảo ({llmMode === "cloud" ? "Groq Cloud" : "Local AI qwen2.5:3b"}) đang suy luận &amp; gọi công cụ phù hợp...
-                </span>
+                <span>Thư ký ảo đang tra cứu và xử lý yêu cầu của bạn...</span>
               </div>
             </div>
           )}
 
           {errorMsg && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
-              <strong>Lỗi kết nối:</strong> {errorMsg}
+              {errorMsg}
             </div>
           )}
           <div ref={endRef} />
@@ -452,7 +407,7 @@ export default function ChatPanel({ activeUser, onActivityChange }: ChatPanelPro
                   handleSend();
                 }
               }}
-              placeholder="Nhập câu hỏi về Khoa CNTT, yêu cầu đặt lịch hẹn giảng viên hoặc xử lý email... (Enter để gửi)"
+              placeholder="Nhập câu hỏi về Khoa CNTT, yêu cầu đặt lịch hẹn giảng viên hoặc thông tin hộp thư... (Enter để gửi)"
               className="min-h-[48px] max-h-[120px] resize-none bg-white text-sm"
               disabled={isSending}
             />

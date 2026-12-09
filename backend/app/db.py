@@ -31,6 +31,7 @@ from app.models import (
     SyncState,
     User,
 )
+from app.security import hash_password, validate_ntu_email_and_infer_role, verify_password
 
 DAY_NAMES_VI = {
     0: "Thứ 2",
@@ -229,88 +230,116 @@ def _rag_doc_to_dict(d: RagDocument) -> dict[str, Any]:
 
 
 def _ensure_compatible_columns(engine: Engine) -> None:
-    """Tự động bổ sung các cột khóa ngoại mới nếu nâng cấp từ file app_data.db Tuần 2 cũ."""
+    """Tự động bổ sung các cột mới nếu nâng cấp từ CSDL cũ."""
     inspector = inspect(engine)
     existing_tables = set(inspector.get_table_names())
+    is_mssql = engine.url.get_backend_name() == "mssql"
+
     migrations: list[tuple[str, str, str]] = [
-        ("office_hours", "lecturer_id", "INTEGER"),
-        ("appointments", "student_user_id", "INTEGER"),
-        ("appointments", "lecturer_user_id", "INTEGER"),
+        ("office_hours", "lecturer_id", "INT NULL" if is_mssql else "INTEGER"),
+        ("appointments", "student_user_id", "INT NULL" if is_mssql else "INTEGER"),
+        ("appointments", "lecturer_user_id", "INT NULL" if is_mssql else "INTEGER"),
+        ("users", "password_hash", "NVARCHAR(255) NOT NULL DEFAULT N''" if is_mssql else "TEXT NOT NULL DEFAULT ''"),
     ]
     with engine.begin() as conn:
         for table_name, col_name, col_type in migrations:
             if table_name in existing_tables:
                 cols = {c["name"] for c in inspector.get_columns(table_name)}
                 if col_name not in cols:
-                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
+                    add_kw = "ADD" if is_mssql else "ADD COLUMN"
+                    conn.execute(text(f"ALTER TABLE {table_name} {add_kw} {col_name} {col_type}"))
 
 
 def init_db() -> None:
-    """Khởi tạo toàn bộ bảng SQLAlchemy, nâng cấp cột cũ nếu có và nạp dữ liệu mẫu chuẩn."""
+    """Khởi tạo toàn bộ bảng SQLAlchemy, nâng cấp cột cũ nếu có và nạp tài khoản & lịch Office Hours mẫu."""
     engine = get_engine()
     _ensure_compatible_columns(engine)
     Base.metadata.create_all(bind=engine)
 
     now = _now_iso()
-    with get_session() as session:
-        # 1. Seed bảng users (Sinh viên & Giảng viên Khoa CNTT mẫu)
-        user_count = session.scalar(select(func.count(User.id))) or 0
-        if user_count == 0:
-            seed_users = [
-                User(
-                    username="sv_k65",
-                    full_name="Nguyễn Lê Phi Hào",
-                    email="hao.nlp.65cntt@ntu.edu.vn",
-                    role="student",
-                    student_id="65130812",
-                    department="Khoa Công nghệ Thông tin (K65)",
-                    created_at=now,
-                ),
-                User(
-                    username="gv_hungnd",
-                    full_name="Nguyễn Đình Hưng",
-                    email="hungnd@ntu.edu.vn",
-                    role="lecturer",
-                    student_id="",
-                    department="Khoa Công nghệ Thông tin",
-                    created_at=now,
-                ),
-                User(
-                    username="gv_khoatv",
-                    full_name="Trần Văn Khoa",
-                    email="khoatv@ntu.edu.vn",
-                    role="lecturer",
-                    student_id="",
-                    department="Bộ môn Hệ thống thông tin",
-                    created_at=now,
-                ),
-                User(
-                    username="gv_tamltm",
-                    full_name="Lê Thị Minh Tâm",
-                    email="tamltm@ntu.edu.vn",
-                    role="lecturer",
-                    student_id="",
-                    department="Bộ môn Khoa học máy tính",
-                    created_at=now,
-                ),
-            ]
-            session.add_all(seed_users)
-            session.flush()
+    default_pw_hash = hash_password("ntu123456")
 
-        # Tra map email -> user.id cho giảng viên
+    with get_session() as session:
+        # 1. Đảm bảo có đủ 3 vai trò mẫu (Quản trị Khoa, Giảng viên, Sinh viên Khoa CNTT)
+        required_users = [
+            (
+                "admin_khoa",
+                "Quản trị Khoa CNTT",
+                "quantrikhoa@ntu.edu.vn",
+                "admin",
+                "",
+                "Văn phòng Khoa Công nghệ Thông tin",
+            ),
+            (
+                "gv_khoatv",
+                "Trần Văn Khoa",
+                "khoatv@ntu.edu.vn",
+                "lecturer",
+                "",
+                "Bộ môn Hệ thống thông tin",
+            ),
+            (
+                "gv_tamltm",
+                "Lê Thị Minh Tâm",
+                "tamltm@ntu.edu.vn",
+                "lecturer",
+                "",
+                "Bộ môn Khoa học máy tính",
+            ),
+            (
+                "gv_baopq",
+                "Phạm Quốc Bảo",
+                "baopq@ntu.edu.vn",
+                "lecturer",
+                "",
+                "Bộ môn Kỹ thuật phần mềm",
+            ),
+            (
+                "sv_an65",
+                "Nguyễn Văn An",
+                "an.nv.65cntt@ntu.edu.vn",
+                "student",
+                "65130001",
+                "Khoa Công nghệ Thông tin (K65)",
+            ),
+        ]
+
+        for username, full_name, email, role, sid, dept in required_users:
+            existing = session.scalar(select(User).where(func.lower(User.email) == email.lower()))
+            if existing is None:
+                session.add(
+                    User(
+                        username=username,
+                        full_name=full_name,
+                        email=email,
+                        password_hash=default_pw_hash,
+                        role=role,
+                        student_id=sid,
+                        department=dept,
+                        created_at=now,
+                    )
+                )
+            elif not existing.password_hash:
+                existing.password_hash = default_pw_hash
+
+        # Gán mật khẩu mặc định cho bất kỳ tài khoản cũ nào chưa có password_hash
+        for u in session.scalars(select(User).where(User.password_hash == "")).all():
+            u.password_hash = default_pw_hash
+        session.flush()
+
         lecturers = {
             u.email.lower(): u.id
             for u in session.scalars(select(User).where(User.role == "lecturer")).all()
         }
 
-        # 2. Seed bảng office_hours nếu trống, hoặc liên kết lecturer_id nếu đang null
+        # 2. Seed lịch Office Hours mẫu cho các giảng viên
         oh_count = session.scalar(select(func.count(OfficeHour.id))) or 0
         if oh_count == 0:
             seed_slots = [
-                ("Nguyễn Đình Hưng", "hungnd@ntu.edu.vn", 1, "08:00", "11:00", "Phòng B2.04 (VP Khoa CNTT)"),
-                ("Nguyễn Đình Hưng", "hungnd@ntu.edu.vn", 3, "14:00", "16:30", "Phòng B2.04 (VP Khoa CNTT)"),
-                ("Trần Văn Khoa", "khoatv@ntu.edu.vn", 2, "09:00", "11:30", "Phòng B2.05 (Bộ môn HTTT)"),
-                ("Lê Thị Minh Tâm", "tamltm@ntu.edu.vn", 4, "13:30", "16:00", "Phòng B2.06 (Bộ môn KHMT)"),
+                ("Trần Văn Khoa", "khoatv@ntu.edu.vn", 1, "08:00", "11:00", "Phòng B2.05 (Bộ môn HTTT)"),
+                ("Trần Văn Khoa", "khoatv@ntu.edu.vn", 3, "14:00", "16:30", "Phòng B2.05 (Bộ môn HTTT)"),
+                ("Lê Thị Minh Tâm", "tamltm@ntu.edu.vn", 2, "09:00", "11:30", "Phòng B2.06 (Bộ môn KHMT)"),
+                ("Phạm Quốc Bảo", "baopq@ntu.edu.vn", 4, "13:30", "16:00", "Phòng B2.07 (Bộ môn KTPM)"),
             ]
             for name, email, dow, start_t, end_t, room in seed_slots:
                 session.add(
@@ -330,7 +359,73 @@ def init_db() -> None:
                 slot.lecturer_id = lecturers.get(slot.lecturer_email.lower())
 
 
-# === USERS CRUD ===
+# === AUTH & USERS CRUD ===
+def authenticate_user(email: str, password: str) -> dict[str, Any]:
+    """Xác thực email trường NTU + mật khẩu băm PBKDF2."""
+    is_valid, inferred, err = validate_ntu_email_and_infer_role(email)
+    if not is_valid:
+        raise ValueError(err)
+
+    norm_email = email.strip().lower()
+    with get_session() as session:
+        user = session.scalar(select(User).where(func.lower(User.email) == norm_email))
+        if user is None or not verify_password(password, user.password_hash):
+            raise ValueError("Email hoặc mật khẩu không chính xác.")
+
+        # Đảm bảo tính nhất quán giữa đuôi email và vai trò
+        if user.role == "student" and inferred != "student":
+            raise ValueError("Tài khoản sinh viên phải dùng email đuôi cntt@ntu.edu.vn.")
+        if user.role in {"lecturer", "admin"} and inferred != "staff":
+            raise ValueError("Tài khoản giảng viên / quản trị phải dùng email đuôi @ntu.edu.vn.")
+
+        return _user_to_dict(user)
+
+
+def register_student_user(
+    email: str,
+    password: str,
+    full_name: str,
+    student_id: str = "",
+) -> dict[str, Any]:
+    """Đăng ký tài khoản mới dành riêng cho Sinh viên Khoa CNTT (bắt buộc đuôi cntt@ntu.edu.vn)."""
+    is_valid, inferred, err = validate_ntu_email_and_infer_role(email)
+    if not is_valid:
+        raise ValueError(err)
+    if inferred != "student":
+        raise ValueError(
+            "Chỉ sinh viên Khoa CNTT (email đuôi cntt@ntu.edu.vn) được tự đăng ký. "
+            "Tài khoản Giảng viên và Quản trị Khoa do Khoa cấp."
+        )
+    if len(password.strip()) < 6:
+        raise ValueError("Mật khẩu phải có ít nhất 6 ký tự.")
+
+    norm_email = email.strip().lower()
+    base_username = norm_email.split("@", 1)[0].replace(".", "_")[:60]
+
+    with get_session() as session:
+        exists = session.scalar(select(User).where(func.lower(User.email) == norm_email))
+        if exists is not None:
+            raise ValueError("Email này đã được đăng ký trong hệ thống.")
+
+        username = base_username
+        suffix = 1
+        while session.scalar(select(User).where(User.username == username)) is not None:
+            username = f"{base_username}_{suffix}"
+            suffix += 1
+
+        user = User(
+            username=username,
+            full_name=full_name.strip(),
+            email=norm_email,
+            password_hash=hash_password(password),
+            role="student",
+            student_id=student_id.strip(),
+            department="Khoa Công nghệ Thông tin",
+            created_at=_now_iso(),
+        )
+        session.add(user)
+        session.flush()
+        return _user_to_dict(user)
 def list_users(role: str | None = None) -> list[dict[str, Any]]:
     with get_session() as session:
         stmt = select(User).order_by(User.role.asc(), User.id.asc())

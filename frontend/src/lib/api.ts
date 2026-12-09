@@ -1,18 +1,12 @@
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
 
-export type UserRole = "student" | "lecturer";
-export type LlmMode = "local" | "hybrid" | "cloud";
+const TOKEN_STORAGE_KEY = "ntu_cntt_auth_token";
+
+export type UserRole = "student" | "lecturer" | "admin";
 
 export interface HealthStatus {
   status: string;
-  llm_mode: string;
-  ollama_model: string;
-  embed_model: string;
-  database: {
-    dialect: string;
-    url: string;
-  };
   rag_stats: {
     total_chunks: number;
     total_files: number;
@@ -31,6 +25,12 @@ export interface UserAccount {
   student_id: string;
   department: string;
   created_at: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: UserAccount;
 }
 
 export interface AttachmentItem {
@@ -54,7 +54,6 @@ export interface ChatMessageItem {
   thread_id?: string;
   sender: "user" | "assistant";
   content: string;
-  provider?: string;
   tools_used?: string[];
   attachments?: AttachmentItem[];
   created_at?: string;
@@ -63,7 +62,6 @@ export interface ChatMessageItem {
 export interface ChatResponse {
   reply: string;
   thread_id: string;
-  provider: string;
   tools_used: string[];
   attachments: AttachmentItem[];
 }
@@ -132,13 +130,35 @@ export interface RagDocumentItem {
   download_url: string;
 }
 
+export function getSavedToken(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+}
+
+export function saveToken(token: string): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+}
+
+export function clearToken(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getSavedToken();
+  const headers = new Headers(init?.headers);
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
+    headers,
     cache: "no-store",
   });
   if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
+    let detail = `Lỗi hệ thống (${res.status})`;
     try {
       const data = await res.json();
       detail = data?.detail || detail;
@@ -150,35 +170,48 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export function getFullUrl(pathOrUrl: string): string {
+export function getAuthorizedDownloadUrl(pathOrUrl: string): string {
   if (!pathOrUrl) return "";
   if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
     return pathOrUrl;
   }
-  return `${API_BASE_URL}${pathOrUrl}`;
+  const token = getSavedToken();
+  const sep = pathOrUrl.includes("?") ? "&" : "?";
+  return `${API_BASE_URL}${pathOrUrl}${token ? `${sep}token=${encodeURIComponent(token)}` : ""}`;
 }
 
 export const fetchHealth = () => apiFetch<HealthStatus>("/api/health");
 
-export const fetchUsers = () => apiFetch<{ items: UserAccount[] }>("/api/users");
+export const loginApi = (email: string, password: string) =>
+  apiFetch<AuthResponse>("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
 
-export const sendChat = (payload: {
-  message: string;
-  thread_id: string;
-  role: UserRole;
-  user_id?: number | null;
-  mode?: LlmMode;
+export const registerStudentApi = (payload: {
+  email: string;
+  password: string;
+  full_name: string;
+  student_id: string;
 }) =>
+  apiFetch<AuthResponse>("/api/auth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+export const fetchMe = () => apiFetch<{ user: UserAccount }>("/api/auth/me");
+
+export const sendChat = (payload: { message: string; thread_id: string }) =>
   apiFetch<ChatResponse>("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
 
-export const fetchChatSessions = (userId?: number | null) => {
-  const q = userId ? `?user_id=${userId}` : "";
-  return apiFetch<{ items: ChatSessionItem[] }>(`/api/chat/sessions${q}`);
-};
+export const fetchChatSessions = () =>
+  apiFetch<{ items: ChatSessionItem[] }>("/api/chat/sessions");
 
 export const fetchChatMessages = (threadId: string) =>
   apiFetch<{ thread_id: string; items: ChatMessageItem[] }>(
@@ -202,7 +235,6 @@ export const createAppointment = (payload: {
   student_name: string;
   student_id?: string;
   student_email?: string;
-  student_user_id?: number | null;
   lecturer_name: string;
   date: string;
   time_slot: string;
@@ -237,10 +269,9 @@ export const sendEmailApi = (payload: { recipient: string; subject: string; body
 export const fetchRagDocuments = () =>
   apiFetch<{ items: RagDocumentItem[] }>("/api/rag/documents");
 
-export const uploadRagFile = async (file: File, uploadedBy: string) => {
+export const uploadRagFile = async (file: File) => {
   const form = new FormData();
   form.append("file", file);
-  form.append("uploaded_by", uploadedBy);
   return apiFetch<{
     filename: string;
     size_kb: number;

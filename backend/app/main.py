@@ -1,4 +1,4 @@
-"""FastAPI Backend cho Thư ký ảo Khoa CNTT (ĐH Nha Trang) — Local-First AI Agent + SQLAlchemy SQL."""
+"""FastAPI Backend cho Thư ký ảo Khoa CNTT (ĐH Nha Trang) — Xác thực Email NTU & Phân quyền RBAC 3 vai trò."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
@@ -19,6 +19,7 @@ from app.agent import find_downloadable_file, run_agent_chat
 from app.agent.tools import read_inbox_emails, send_smtp_email
 from app.config import settings
 from app.db import (
+    authenticate_user,
     build_ics_content,
     create_appointment,
     delete_chat_session,
@@ -28,6 +29,7 @@ from app.db import (
     get_database_backend_info,
     get_rag_document_by_id,
     get_sync_state,
+    get_user_by_id,
     init_db,
     list_appointments,
     list_chat_sessions,
@@ -35,6 +37,7 @@ from app.db import (
     list_office_hours,
     list_rag_documents,
     list_users,
+    register_student_user,
     review_appointment,
     set_sync_state,
     sync_existing_rag_docs_from_disk,
@@ -46,6 +49,7 @@ from app.rag.vectorstore import (
     get_collection_stats,
     get_file_chunk_counts,
 )
+from app.security import create_access_token, decode_access_token
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +57,45 @@ _ACTIVE_CHAT_COUNT = 0
 _CRAWL_LOCK = asyncio.Lock()
 
 
+# === Authentication & RBAC Dependencies ===
+def _extract_bearer_user(
+    authorization: str | None = Header(default=None),
+    token: str | None = Query(default=None),
+) -> dict[str, Any]:
+    raw_token = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        raw_token = authorization.split(" ", 1)[1].strip()
+    elif token:
+        raw_token = token.strip()
+
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập bằng email Trường Đại học Nha Trang.")
+
+    payload = decode_access_token(raw_token)
+    if payload is None:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+
+    user = get_user_by_id(int(payload["uid"]))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Tài khoản không còn tồn tại trong hệ thống.")
+    return user
+
+
+def require_roles(*allowed_roles: str):
+    """Dependency kiểm soát phân quyền nghiêm ngặt theo vai trò (admin / lecturer / student)."""
+
+    def _checker(current_user: dict[str, Any] = Depends(_extract_bearer_user)) -> dict[str, Any]:
+        if current_user["role"] not in allowed_roles:
+            raise HTTPException(
+                status_code=403,
+                detail="Bạn không có quyền truy cập chức năng này.",
+            )
+        return current_user
+
+    return _checker
+
+
+# === Auto-Crawl nền ===
 async def _has_internet(url: str = "https://khoacntt.ntu.edu.vn") -> bool:
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
@@ -100,7 +143,7 @@ async def _periodic_crawl_loop() -> None:
                     res = await _run_crawl_and_record(max_articles=4)
                     logger.info("[Auto-Crawl] Hoàn tất cập nhật %d trang.", res["crawled_pages"])
                 else:
-                    logger.info("[Auto-Crawl] Máy đang offline -> Bỏ qua lượt cào tự động, giữ nguyên dữ liệu local.")
+                    logger.info("[Auto-Crawl] Máy đang offline -> Bỏ qua lượt cào tự động.")
         except asyncio.CancelledError:
             break
         except Exception as exc:  # noqa: BLE001
@@ -115,7 +158,7 @@ async def lifespan(_: FastAPI):
     try:
         sync_existing_rag_docs_from_disk(get_file_chunk_counts())
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Không thể đồng bộ metadata RAG lúc khởi động: %s", exc)
+        logger.warning("Không thể đồng bộ metadata tài liệu lúc khởi động: %s", exc)
 
     crawl_task = asyncio.create_task(_periodic_crawl_loop())
     try:
@@ -129,8 +172,8 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="Thư ký ảo Khoa CNTT (ĐH Nha Trang) — Local AI Agent + SQL API",
-    version="0.3.0",
+    title="Thư ký ảo Khoa CNTT (ĐH Nha Trang) — API",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
@@ -144,21 +187,27 @@ app.add_middleware(
 
 
 # === Schemas ===
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=5)
+    password: str = Field(..., min_length=4)
+
+
+class RegisterStudentRequest(BaseModel):
+    email: str = Field(..., min_length=10)
+    password: str = Field(..., min_length=6)
+    full_name: str = Field(..., min_length=2)
+    student_id: str = ""
+
+
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, description="Nội dung câu hỏi hoặc yêu cầu.")
-    thread_id: str = Field(default="default-session", description="ID phiên trò chuyện để lưu lịch sử SQL.")
-    role: Literal["student", "lecturer"] = Field(default="student", description="Vai trò người dùng.")
-    user_id: int | None = Field(default=None, description="ID tài khoản từ bảng SQL users (tùy chọn).")
-    mode: Literal["local", "hybrid", "cloud"] | None = Field(
-        default=None, description="Tùy chọn ghi đè chế độ LLM (mặc định đọc từ .env)."
-    )
+    message: str = Field(..., min_length=1)
+    thread_id: str = Field(default="default-session")
 
 
 class AppointmentCreateRequest(BaseModel):
     student_name: str
     student_id: str = ""
     student_email: str = ""
-    student_user_id: int | None = None
     lecturer_name: str
     date: str
     time_slot: str
@@ -176,32 +225,77 @@ class EmailSendRequest(BaseModel):
     body: str
 
 
-# === Health & Users ===
+# === Public Health & Auth Endpoints ===
 @app.get("/api/health")
 def health_check() -> dict[str, Any]:
     stats = get_collection_stats()
     last_crawl = get_sync_state("last_web_crawl")
     return {
         "status": "ok",
-        "llm_mode": settings.llm_mode,
-        "ollama_model": settings.ollama_model,
-        "embed_model": settings.ollama_embed_model,
-        "database": get_database_backend_info(),
         "rag_stats": stats,
         "last_web_crawl": last_crawl["value"] if last_crawl else None,
         "auto_crawl_interval_hours": settings.auto_crawl_interval_hours,
+        "database": get_database_backend_info(),
     }
 
 
+@app.post("/api/auth/login")
+def login_endpoint(payload: LoginRequest) -> dict[str, Any]:
+    """Đăng nhập bằng email Trường Đại học Nha Trang (@ntu.edu.vn hoặc cntt@ntu.edu.vn)."""
+    try:
+        user = authenticate_user(payload.email, payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    access_token = create_access_token(user)
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "user": user,
+    }
+
+
+@app.post("/api/auth/register")
+def register_student_endpoint(payload: RegisterStudentRequest) -> dict[str, Any]:
+    """Đăng ký tài khoản Sinh viên Khoa CNTT (bắt buộc email đuôi cntt@ntu.edu.vn)."""
+    try:
+        user = register_student_user(
+            email=payload.email,
+            password=payload.password,
+            full_name=payload.full_name,
+            student_id=payload.student_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    access_token = create_access_token(user)
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "user": user,
+    }
+
+
+@app.get("/api/auth/me")
+def me_endpoint(current_user: dict[str, Any] = Depends(_extract_bearer_user)) -> dict[str, Any]:
+    return {"user": current_user}
+
+
 @app.get("/api/users")
-def get_users_endpoint(role: str | None = None) -> dict[str, Any]:
-    """Lấy danh sách tài khoản Sinh viên / Giảng viên từ bảng SQL users."""
+def get_users_endpoint(
+    role: str | None = None,
+    _: dict[str, Any] = Depends(require_roles("admin")),
+) -> dict[str, Any]:
+    """Chỉ Quản trị Khoa (admin) mới được xem danh sách toàn bộ tài khoản."""
     return {"items": list_users(role=role)}
 
 
-# === Chat & Persistent History ===
+# === TAB 1: Chat & File Download (student | lecturer | admin) ===
 @app.post("/api/chat")
-async def chat_endpoint(payload: ChatRequest) -> dict[str, Any]:
+async def chat_endpoint(
+    payload: ChatRequest,
+    current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> dict[str, Any]:
     global _ACTIVE_CHAT_COUNT
     _ACTIVE_CHAT_COUNT += 1
     try:
@@ -209,41 +303,76 @@ async def chat_endpoint(payload: ChatRequest) -> dict[str, Any]:
             run_agent_chat,
             message=payload.message,
             thread_id=payload.thread_id,
-            role=payload.role,
-            user_id=payload.user_id,
-            mode=payload.mode,
+            role=current_user["role"],
+            user_id=current_user["id"],
+            mode=None,  # Luôn chạy theo cấu hình hệ thống (Local-First)
         )
         return result
     except Exception as exc:  # noqa: BLE001
         logger.exception("Lỗi trong /api/chat")
-        raise HTTPException(status_code=500, detail=f"Lỗi xử lý AI Agent: {exc}") from exc
+        raise HTTPException(status_code=500, detail="Hệ thống tạm thời gián đoạn, vui lòng thử lại.") from exc
     finally:
         _ACTIVE_CHAT_COUNT = max(0, _ACTIVE_CHAT_COUNT - 1)
 
 
 @app.get("/api/chat/sessions")
-def list_chat_sessions_endpoint(user_id: int | None = None, limit: int = 30) -> dict[str, Any]:
-    """Liệt kê các phiên trò chuyện đã lưu bền vững trong SQL."""
-    return {"items": list_chat_sessions(user_id=user_id, limit=limit)}
+def list_chat_sessions_endpoint(
+    limit: int = 30,
+    current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> dict[str, Any]:
+    """Mỗi tài khoản chỉ thấy các phiên trò chuyện của chính mình."""
+    return {"items": list_chat_sessions(user_id=current_user["id"], limit=limit)}
 
 
 @app.get("/api/chat/sessions/{thread_id}/messages")
-def get_chat_messages_endpoint(thread_id: str, limit: int = 100) -> dict[str, Any]:
-    """Đọc toàn bộ lịch sử tin nhắn của một phiên trò chuyện từ SQL."""
+def get_chat_messages_endpoint(
+    thread_id: str,
+    limit: int = 100,
+    current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> dict[str, Any]:
+    # Kiểm tra quyền sở hữu phiên chat
+    my_sessions = list_chat_sessions(user_id=current_user["id"], limit=200)
+    if current_user["role"] != "admin" and not any(s["thread_id"] == thread_id for s in my_sessions):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền xem phiên trò chuyện này.")
     return {"thread_id": thread_id, "items": get_chat_messages(thread_id=thread_id, limit=limit)}
 
 
 @app.delete("/api/chat/sessions/{thread_id}")
-def delete_chat_session_endpoint(thread_id: str) -> dict[str, Any]:
+def delete_chat_session_endpoint(
+    thread_id: str,
+    current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> dict[str, Any]:
+    my_sessions = list_chat_sessions(user_id=current_user["id"], limit=200)
+    if current_user["role"] != "admin" and not any(s["thread_id"] == thread_id for s in my_sessions):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền xóa phiên trò chuyện này.")
     deleted = delete_chat_session(thread_id)
     if not deleted:
-        raise HTTPException(status_code=404, detail=f"Không tìm thấy phiên trò chuyện '{thread_id}'.")
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiên trò chuyện.")
     return {"deleted": True, "thread_id": thread_id}
 
 
-# === Appointments & HITL ===
+@app.get("/api/files/download")
+def download_file_endpoint(
+    file: str = Query(..., description="Tên file gốc cần tải"),
+    _: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> FileResponse:
+    safe_name = Path(file).name
+    if not safe_name or safe_name != file or any(ch in safe_name for ch in ("*", "?", "[", "]")):
+        raise HTTPException(status_code=400, detail="Tên tệp tin không hợp lệ.")
+
+    found = find_downloadable_file(safe_name)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tệp tin yêu cầu.")
+
+    return FileResponse(path=str(found), filename=found.name)
+
+
+# === TAB 2: Lịch hẹn & Hộp thư (CHỈ lecturer | admin) ===
 @app.get("/api/office-hours")
-def get_office_hours_endpoint(lecturer_name: str | None = None) -> dict[str, Any]:
+def get_office_hours_endpoint(
+    lecturer_name: str | None = None,
+    _: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+) -> dict[str, Any]:
     return {"items": list_office_hours(lecturer_name)}
 
 
@@ -251,12 +380,18 @@ def get_office_hours_endpoint(lecturer_name: str | None = None) -> dict[str, Any
 def get_appointments_endpoint(
     lecturer_name: str | None = None,
     status: str | None = None,
+    current_user: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
 ) -> dict[str, Any]:
-    return {"items": list_appointments(lecturer_name=lecturer_name, status=status)}
+    # Giảng viên chỉ xem lịch hẹn của mình; Quản trị Khoa xem tất cả
+    scoped_lecturer = lecturer_name if current_user["role"] == "admin" else current_user["full_name"]
+    return {"items": list_appointments(lecturer_name=scoped_lecturer, status=status)}
 
 
 @app.post("/api/appointments")
-def create_appointment_endpoint(payload: AppointmentCreateRequest) -> dict[str, Any]:
+def create_appointment_endpoint(
+    payload: AppointmentCreateRequest,
+    current_user: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+) -> dict[str, Any]:
     try:
         record = create_appointment(
             student_name=payload.student_name,
@@ -266,7 +401,7 @@ def create_appointment_endpoint(payload: AppointmentCreateRequest) -> dict[str, 
             reason=payload.reason,
             student_id=payload.student_id,
             student_email=payload.student_email,
-            student_user_id=payload.student_user_id,
+            student_user_id=current_user["id"],
         )
         return {"item": record}
     except ValueError as exc:
@@ -277,19 +412,30 @@ def create_appointment_endpoint(payload: AppointmentCreateRequest) -> dict[str, 
 def review_appointment_endpoint(
     appointment_id: int,
     payload: AppointmentReviewRequest,
+    current_user: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
 ) -> dict[str, Any]:
+    existing = get_appointment_by_id(appointment_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy lịch hẹn #{appointment_id}.")
+    if (
+        current_user["role"] == "lecturer"
+        and current_user["full_name"].lower() not in existing["lecturer_name"].lower()
+    ):
+        raise HTTPException(status_code=403, detail="Bạn chỉ có quyền duyệt lịch hẹn của chính mình.")
+
     updated = review_appointment(
         appointment_id=appointment_id,
         decision=payload.decision,
         lecturer_note=payload.lecturer_note,
     )
-    if updated is None:
-        raise HTTPException(status_code=404, detail=f"Không tìm thấy lịch hẹn #{appointment_id}.")
     return {"item": updated}
 
 
 @app.get("/api/appointments/{appointment_id}/ics")
-def download_appointment_ics_endpoint(appointment_id: int) -> Response:
+def download_appointment_ics_endpoint(
+    appointment_id: int,
+    _: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+) -> Response:
     appt = get_appointment_by_id(appointment_id)
     if appt is None:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy lịch hẹn #{appointment_id}.")
@@ -301,13 +447,15 @@ def download_appointment_ics_endpoint(appointment_id: int) -> Response:
     )
 
 
-# === Emails ===
 @app.get("/api/emails")
-def get_emails_endpoint(limit: int = 10) -> dict[str, Any]:
+def get_emails_endpoint(
+    limit: int = 10,
+    _: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+) -> dict[str, Any]:
     try:
         inbox = read_inbox_emails(limit=limit)
     except Exception as exc:  # noqa: BLE001
-        inbox = [{"from": "system", "to": "", "subject": "Offline", "snippet": str(exc), "source": "error"}]
+        inbox = [{"from": "Hệ thống", "to": "", "subject": "Ngoại tuyến", "snippet": str(exc), "source": "error"}]
     return {
         "inbox": inbox,
         "logs": list_email_logs(limit=limit),
@@ -315,7 +463,10 @@ def get_emails_endpoint(limit: int = 10) -> dict[str, Any]:
 
 
 @app.post("/api/emails/send")
-def send_email_endpoint(payload: EmailSendRequest) -> dict[str, Any]:
+def send_email_endpoint(
+    payload: EmailSendRequest,
+    _: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+) -> dict[str, Any]:
     try:
         record = send_smtp_email(
             recipient=payload.recipient,
@@ -324,12 +475,14 @@ def send_email_endpoint(payload: EmailSendRequest) -> dict[str, Any]:
         )
         return {"item": record}
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"Không thể gửi email: {exc}") from exc
+        raise HTTPException(status_code=500, detail=f"Không thể gửi thư: {exc}") from exc
 
 
-# === RAG Documents & Upload/Crawl/Download ===
+# === TAB 3: Kho tài liệu & Cập nhật tin Khoa (CHỈ admin — Quản trị Khoa) ===
 @app.get("/api/rag/stats")
-def rag_stats_endpoint() -> dict[str, Any]:
+def rag_stats_endpoint(
+    _: dict[str, Any] = Depends(require_roles("admin")),
+) -> dict[str, Any]:
     stats = get_collection_stats()
     last_crawl = get_sync_state("last_web_crawl")
     return {
@@ -339,14 +492,17 @@ def rag_stats_endpoint() -> dict[str, Any]:
 
 
 @app.get("/api/rag/documents")
-def list_rag_documents_endpoint() -> dict[str, Any]:
-    """Lấy danh sách tài liệu RAG kèm siêu dữ liệu (người upload, kích thước, số chunk, OCR) từ SQL."""
+def list_rag_documents_endpoint(
+    _: dict[str, Any] = Depends(require_roles("admin")),
+) -> dict[str, Any]:
     return {"items": list_rag_documents()}
 
 
 @app.delete("/api/rag/documents/{doc_id}")
-def delete_rag_document_endpoint(doc_id: int) -> dict[str, Any]:
-    """Xóa đồng bộ 1 tài liệu khỏi cả ChromaDB và bảng SQL rag_documents."""
+def delete_rag_document_endpoint(
+    doc_id: int,
+    _: dict[str, Any] = Depends(require_roles("admin")),
+) -> dict[str, Any]:
     doc = get_rag_document_by_id(doc_id)
     if doc is None:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy tài liệu #{doc_id}.")
@@ -362,9 +518,8 @@ def delete_rag_document_endpoint(doc_id: int) -> dict[str, Any]:
 @app.post("/api/rag/upload")
 async def rag_upload_endpoint(
     file: UploadFile = File(...),
-    uploaded_by: str = Form(default="Giảng viên / Quản trị"),
+    current_user: dict[str, Any] = Depends(require_roles("admin")),
 ) -> dict[str, Any]:
-    """Upload file .pdf / .docx / .txt / .md, nạp ChromaDB (kèm OCR nếu scan) và lưu vào SQL rag_documents."""
     filename = Path(file.filename or "").name
     ext = Path(filename).suffix.lower()
     if ext not in SUPPORTED_EXTENSIONS:
@@ -383,35 +538,25 @@ async def rag_upload_endpoint(
         ingest_file,
         dest_path,
         source_type="upload",
-        uploaded_by=uploaded_by,
+        uploaded_by=current_user["full_name"],
     )
     return {
         "filename": filename,
         "size_kb": round(len(content) / 1024, 1),
         "chunks": chunks,
-        "uploaded_by": uploaded_by,
+        "uploaded_by": current_user["full_name"],
         "stats": get_collection_stats(),
     }
 
 
 @app.post("/api/rag/crawl")
-async def rag_crawl_endpoint(max_articles: int = Query(default=5, ge=1, le=20)) -> dict[str, Any]:
+async def rag_crawl_endpoint(
+    max_articles: int = Query(default=5, ge=1, le=20),
+    _: dict[str, Any] = Depends(require_roles("admin")),
+) -> dict[str, Any]:
     if not await _has_internet():
         raise HTTPException(
             status_code=503,
-            detail="Máy hiện đang không có kết nối mạng tới khoacntt.ntu.edu.vn.",
+            detail="Hiện chưa kết nối được tới cổng thông tin Khoa CNTT.",
         )
     return await _run_crawl_and_record(max_articles=max_articles)
-
-
-@app.get("/api/files/download")
-def download_file_endpoint(file: str = Query(..., description="Tên file gốc cần tải trong data_raw/")) -> FileResponse:
-    safe_name = Path(file).name
-    if not safe_name or safe_name != file or any(ch in safe_name for ch in ("*", "?", "[", "]")):
-        raise HTTPException(status_code=400, detail="Tên file không hợp lệ.")
-
-    found = find_downloadable_file(safe_name)
-    if found is None:
-        raise HTTPException(status_code=404, detail=f"Không tìm thấy file '{safe_name}' trong kho tài liệu.")
-
-    return FileResponse(path=str(found), filename=found.name)

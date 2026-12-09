@@ -22,6 +22,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(Unicode(80), unique=True, nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(Unicode(150), nullable=False)
     email: Mapped[str] = mapped_column(Unicode(150), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(Unicode(255), default="", nullable=False)
     role: Mapped[str] = mapped_column(Unicode(30), nullable=False, default="student")  # student | lecturer | admin
     student_id: Mapped[str] = mapped_column(Unicode(40), default="", nullable=False)
     department: Mapped[str] = mapped_column(Unicode(150), default="Khoa Công nghệ Thông tin", nullable=False)

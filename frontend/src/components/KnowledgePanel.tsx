@@ -2,11 +2,11 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Database,
+  BookOpen,
   Download,
   FileText,
   Globe,
-  HardDrive,
+  Layers,
   Loader2,
   RefreshCw,
   ScanText,
@@ -23,7 +23,7 @@ import {
   UserAccount,
   deleteRagDocument,
   fetchRagDocuments,
-  getFullUrl,
+  getAuthorizedDownloadUrl,
   triggerWebCrawl,
   uploadRagFile,
 } from "@/lib/api";
@@ -35,10 +35,10 @@ interface KnowledgePanelProps {
 }
 
 const SOURCE_LABELS: Record<string, string> = {
-  upload: "Tải lên thủ công",
-  web_crawl: "Cào web Khoa CNTT",
-  web_attachment: "PDF đính kèm web",
-  local_file: "Tài liệu cục bộ",
+  upload: "Quản trị tải lên",
+  web_crawl: "Tin từ cổng Khoa CNTT",
+  web_attachment: "Văn bản đính kèm web",
+  local_file: "Tài liệu nội bộ",
 };
 
 export default function KnowledgePanel({
@@ -61,7 +61,7 @@ export default function KnowledgePanel({
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Không tải được danh sách tài liệu RAG.",
+        text: err instanceof Error ? err.message : "Không tải được danh sách tài liệu.",
       });
     } finally {
       setLoading(false);
@@ -78,17 +78,17 @@ export default function KnowledgePanel({
     setUploading(true);
     setFeedback(null);
     try {
-      const res = await uploadRagFile(file, activeUser.full_name);
+      const res = await uploadRagFile(file);
       setFeedback({
         type: "ok",
-        text: `Đã nạp thành công '${res.filename}' (${res.size_kb} KB) -> ${res.chunks} đoạn văn bản vào ChromaDB & SQL Server!`,
+        text: `Đã tiếp nhận và lập chỉ mục tệp '${res.filename}' (${res.size_kb} KB, ${res.chunks} mục nội dung).`,
       });
       await loadDocs();
       onKnowledgeChanged?.();
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Lỗi khi tải lên và nạp tài liệu.",
+        text: err instanceof Error ? err.message : "Lỗi khi tải lên tài liệu.",
       });
     } finally {
       setUploading(false);
@@ -103,14 +103,14 @@ export default function KnowledgePanel({
       const res = await triggerWebCrawl(5);
       setFeedback({
         type: "ok",
-        text: `Đã cào & cập nhật ${res.crawled_pages} trang thông báo từ khoacntt.ntu.edu.vn lúc ${res.updated_at}.`,
+        text: `Đã cập nhật ${res.crawled_pages} trang thông báo mới từ cổng thông tin Khoa CNTT lúc ${res.updated_at}.`,
       });
       await loadDocs();
       onKnowledgeChanged?.();
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Không thể cào web Khoa CNTT (kiểm tra Wi-Fi).",
+        text: err instanceof Error ? err.message : "Chưa thể cập nhật tin từ cổng thông tin Khoa.",
       });
     } finally {
       setCrawling(false);
@@ -123,14 +123,14 @@ export default function KnowledgePanel({
       const res = await deleteRagDocument(doc.id);
       setFeedback({
         type: "ok",
-        text: `Đã xóa đồng bộ '${res.filename}' (${res.removed_chunks} chunks) khỏi ChromaDB và SQL Server.`,
+        text: `Đã gỡ tài liệu '${res.filename}' khỏi kho dữ liệu của Khoa.`,
       });
       await loadDocs();
       onKnowledgeChanged?.();
     } catch (err) {
       setFeedback({
         type: "err",
-        text: err instanceof Error ? err.message : "Xóa tài liệu thất bại.",
+        text: err instanceof Error ? err.message : "Xóa tài liệu không thành công.",
       });
     }
   };
@@ -139,49 +139,38 @@ export default function KnowledgePanel({
 
   return (
     <div className="space-y-4">
-      {/* 4 thẻ thống kê nhanh */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 3 thẻ thống kê thân thiện (không dùng thuật ngữ công nghệ) */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Card className="p-3.5">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Tài liệu tri thức</span>
-            <FileText className="h-4 w-4 text-[#0B3B68]" />
+            <span>Tổng số tài liệu</span>
+            <BookOpen className="h-4 w-4 text-[#0B3B68]" />
           </div>
           <p className="mt-1.5 text-2xl font-bold text-slate-900">{docs.length}</p>
-          <p className="text-[11px] text-slate-500">Quản lý đồng bộ trong SQL</p>
+          <p className="text-[11px] text-slate-500">Đang phục vụ tra cứu học vụ</p>
         </Card>
 
         <Card className="p-3.5">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Đoạn Vector ChromaDB</span>
-            <HardDrive className="h-4 w-4 text-emerald-600" />
+            <span>Mục nội dung đã lập chỉ mục</span>
+            <Layers className="h-4 w-4 text-emerald-600" />
           </div>
           <p className="mt-1.5 text-2xl font-bold text-slate-900">
             {health?.rag_stats.total_chunks ?? totalChunks}
           </p>
-          <p className="text-[11px] text-slate-500">Embedding: {health?.embed_model || "bge-m3"} (100% Local)</p>
+          <p className="text-[11px] text-slate-500">Sẵn sàng trả lời nhanh cho sinh viên</p>
         </Card>
 
         <Card className="p-3.5">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Cơ sở dữ liệu SQL</span>
-            <Database className="h-4 w-4 text-sky-700" />
-          </div>
-          <p className="mt-1.5 text-lg font-bold uppercase text-slate-900">
-            {health?.database.dialect || "mssql"}
-          </p>
-          <p className="truncate text-[11px] text-slate-500">ThuKyAoKhoaCNTT • 8 bảng</p>
-        </Card>
-
-        <Card className="p-3.5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Cào web Khoa gần nhất</span>
+            <span>Cập nhật tin Khoa gần nhất</span>
             <Globe className="h-4 w-4 text-indigo-600" />
           </div>
           <p className="mt-1.5 text-sm font-semibold text-slate-900">
             {health?.last_web_crawl || "Chưa ghi nhận"}
           </p>
           <p className="text-[11px] text-slate-500">
-            Tự động mỗi {health?.auto_crawl_interval_hours ?? 12} giờ khi có Wi-Fi
+            Tự động đồng bộ mỗi {health?.auto_crawl_interval_hours ?? 12} giờ khi có mạng
           </p>
         </Card>
       </div>
@@ -198,16 +187,15 @@ export default function KnowledgePanel({
         </div>
       )}
 
-      {/* Khu vực hành động Upload & Cào Web Khoa */}
+      {/* Khu vực hành động Quản trị Khoa */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="flex flex-col justify-between gap-3 p-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">
-              Tải lên tài liệu mới (.pdf, .docx, .txt, .md)
+              Tải lên văn bản, biểu mẫu mới (.pdf, .docx, .txt, .md)
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Hỗ trợ đọc bảng biểu Word và <strong>tự động OCR tiếng Việt</strong> nếu là công văn PDF scan đóng dấu đỏ.
-              Hoạt động hoàn toàn <strong>offline</strong> trên máy.
+              Hệ thống hỗ trợ đọc bảng biểu Word và <strong>tự động nhận diện chữ tiếng Việt</strong> đối với các công văn PDF bản chụp đóng dấu đỏ.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -228,23 +216,22 @@ export default function KnowledgePanel({
               ) : (
                 <Upload className="mr-1.5 h-4 w-4" />
               )}
-              {uploading ? "Đang đọc & nạp ChromaDB..." : "Chọn file để tải lên"}
+              {uploading ? "Đang xử lý & lưu tài liệu..." : "Chọn tệp để tải lên"}
             </Button>
-            <span className="text-xs text-slate-500">Người nạp: {activeUser.full_name}</span>
+            <span className="text-xs text-slate-500">Người thực hiện: {activeUser.full_name}</span>
           </div>
         </Card>
 
         <Card className="flex flex-col justify-between gap-3 p-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">
-              Cập nhật thông báo từ website Khoa CNTT
+              Cập nhật thông báo từ Cổng thông tin Khoa CNTT
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Dùng <strong>Crawl4AI</strong> quét trang <code>khoacntt.ntu.edu.vn</code>, tự lọc menu thừa,
-              tải file PDF đính kèm và nạp thẳng vào ChromaDB.
+              Tự động thu thập các thông báo mới nhất và tệp công văn đính kèm từ trang chủ Khoa Công nghệ Thông tin ĐH Nha Trang.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div>
             <Button
               variant="outline"
               onClick={handleCrawl}
@@ -256,17 +243,17 @@ export default function KnowledgePanel({
               ) : (
                 <Globe className="mr-1.5 h-4 w-4" />
               )}
-              {crawling ? "Đang cào thông báo Khoa..." : "Cập nhật thông báo Khoa ngay"}
+              {crawling ? "Đang cập nhật thông báo..." : "Cập nhật thông báo Khoa ngay"}
             </Button>
           </div>
         </Card>
       </div>
 
-      {/* Bảng danh sách tài liệu từ SQL Server */}
+      {/* Bảng danh sách tài liệu */}
       <Card className="overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <h3 className="text-sm font-semibold text-slate-900">
-            Danh sách tài liệu trong kho tri thức ({docs.length} file)
+            Danh sách tài liệu của Khoa ({docs.length} tệp)
           </h3>
           <Button size="sm" variant="outline" onClick={loadDocs} className="h-7 text-xs">
             <RefreshCw className={`mr-1 h-3 w-3 ${loading ? "animate-spin" : ""}`} />
@@ -280,10 +267,10 @@ export default function KnowledgePanel({
               <tr>
                 <th className="px-4 py-2.5 font-semibold">Tên tệp tin</th>
                 <th className="px-3 py-2.5 font-semibold">Nguồn</th>
-                <th className="px-3 py-2.5 font-semibold">Người nạp</th>
+                <th className="px-3 py-2.5 font-semibold">Người cập nhật</th>
                 <th className="px-3 py-2.5 font-semibold text-right">Dung lượng</th>
-                <th className="px-3 py-2.5 font-semibold text-right">Chunks</th>
-                <th className="px-3 py-2.5 font-semibold">Cập nhật</th>
+                <th className="px-3 py-2.5 font-semibold text-right">Mục nội dung</th>
+                <th className="px-3 py-2.5 font-semibold">Thời gian</th>
                 <th className="px-4 py-2.5 font-semibold text-right">Thao tác</th>
               </tr>
             </thead>
@@ -298,7 +285,7 @@ export default function KnowledgePanel({
                       </span>
                       {doc.used_ocr && (
                         <Badge className="ml-1 border-purple-200 bg-purple-50 px-1.5 py-0 text-[10px] text-purple-700 hover:bg-purple-50">
-                          <ScanText className="mr-0.5 h-2.5 w-2.5" /> OCR
+                          <ScanText className="mr-0.5 h-2.5 w-2.5" /> Bản chụp
                         </Badge>
                       )}
                     </div>
@@ -316,10 +303,10 @@ export default function KnowledgePanel({
                     <div className="inline-flex items-center gap-1">
                       {doc.download_url && (
                         <a
-                          href={getFullUrl(doc.download_url)}
+                          href={getAuthorizedDownloadUrl(doc.download_url)}
                           target="_blank"
                           rel="noreferrer"
-                          title="Tải file gốc"
+                          title="Tải tệp gốc"
                           className="rounded-md p-1.5 text-slate-500 hover:bg-sky-50 hover:text-[#0B3B68]"
                         >
                           <Download className="h-3.5 w-3.5" />
@@ -328,7 +315,7 @@ export default function KnowledgePanel({
                       <button
                         type="button"
                         onClick={() => handleDelete(doc)}
-                        title="Xóa khỏi ChromaDB & SQL Server"
+                        title="Xóa tài liệu"
                         className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -340,7 +327,7 @@ export default function KnowledgePanel({
               {docs.length === 0 && (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
-                    Chưa có tài liệu nào trong kho tri thức.
+                    Chưa có tài liệu nào trong kho lưu trữ.
                   </td>
                 </tr>
               )}

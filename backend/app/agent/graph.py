@@ -35,7 +35,7 @@ Người đang trò chuyện: {user_desc}.
 
 Quy tắc làm việc bắt buộc:
 1. Khi người dùng hỏi thông tin, quy chế, biểu mẫu, chương trình đào tạo, tuyển dụng hoặc thông báo của Khoa/Trường: LUÔN gọi `rag_search` trước. Nếu `rag_search` chưa có thông tin, gọi thêm `web_search`.
-2. CHỈ gọi `check_lecturer_schedule` khi người dùng hỏi lịch rảnh/Office Hours của MỘT GIẢNG VIÊN CỤ THỂ (ví dụ: thầy Hưng, cô Tâm).
+2. CHỈ gọi `check_lecturer_schedule` khi người dùng hỏi lịch rảnh/Office Hours của MỘT GIẢNG VIÊN CỤ THỂ (ví dụ: thầy Khoa, cô Tâm, thầy Bảo).
 3. Khi người dùng yêu cầu đặt lịch hẹn:
    - Nếu đã đủ thông tin (tên giảng viên, ngày YYYY-MM-DD, giờ HH:MM, lý do), gọi ngay `book_appointment`.
    - Nếu thiếu ngày, giờ hoặc lý do, hãy hỏi lại ngắn gọn để đủ thông tin trước khi đặt.
@@ -122,7 +122,12 @@ def run_agent_chat(
 
     user_info = get_user_by_id(user_id) if user_id is not None else None
     effective_role = user_info["role"] if user_info else role
-    role_vi = "Giảng viên Khoa CNTT" if effective_role == "lecturer" else "Sinh viên Khoa CNTT"
+    role_map = {
+        "admin": "Quản trị Khoa CNTT",
+        "lecturer": "Giảng viên Khoa CNTT",
+        "student": "Sinh viên Khoa CNTT",
+    }
+    role_vi = role_map.get(effective_role, "Sinh viên Khoa CNTT")
     user_desc = (
         f"{user_info['full_name']} ({role_vi}, email: {user_info['email']})"
         if user_info

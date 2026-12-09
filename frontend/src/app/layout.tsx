@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Thư ký ảo Khoa CNTT — Trường Đại học Nha Trang",
   description:
-    "Hệ thống Thư ký ảo Khoa Công nghệ Thông tin (ĐH Nha Trang) xây dựng theo kiến trúc Local-First AI, RAG, LangGraph và SQL Server.",
+    "Cổng Thư ký ảo hỗ trợ tra cứu thông tin học vụ, đặt lịch hẹn giảng viên và quản lý tài liệu Khoa Công nghệ Thông tin — Trường Đại học Nha Trang.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
