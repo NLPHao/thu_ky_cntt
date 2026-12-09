@@ -230,9 +230,13 @@ def split_documents(
     return chunks
 
 
-def ingest_file(file_path: Path) -> int:
+def ingest_file(
+    file_path: Path,
+    source_type: str | None = None,
+    uploaded_by: str = "Hệ thống",
+) -> int:
     """
-    Nạp (hoặc cập nhật) 1 file vào ChromaDB.
+    Nạp (hoặc cập nhật) 1 file vào ChromaDB và ghi siêu dữ liệu vào bảng SQL rag_documents.
     Tự động xóa các chunk cũ của cùng file để tránh trùng lặp dữ liệu.
 
     Returns:
@@ -247,6 +251,7 @@ def ingest_file(file_path: Path) -> int:
         logger.warning("File rỗng hoặc không trích xuất được văn bản: %s", file_path.name)
         return 0
 
+    used_ocr = any(bool(d.metadata.get("ocr")) for d in raw_docs)
     chunks = split_documents(raw_docs)
     vectorstore = get_vectorstore()
 
@@ -259,6 +264,37 @@ def ingest_file(file_path: Path) -> int:
 
     vectorstore.add_documents(chunks)
     logger.info("Đã nạp %d chunk từ '%s' vào ChromaDB.", len(chunks), file_path.name)
+
+    # Ghi nhận siêu dữ liệu vào bảng SQL rag_documents
+    try:
+        from app.db import init_db, upsert_rag_document
+
+        init_db()
+        path_str = str(file_path)
+        detected_source = source_type
+        if not detected_source:
+            if "web_notices" in path_str:
+                detected_source = "web_crawl"
+            elif "web_attachments" in path_str:
+                detected_source = "web_attachment"
+            elif "uploaded" in path_str:
+                detected_source = "upload"
+            else:
+                detected_source = "local_file"
+
+        upsert_rag_document(
+            filename=file_path.name,
+            file_path=path_str,
+            file_type=file_path.suffix.lstrip(".").lower(),
+            chunk_count=len(chunks),
+            size_kb=file_path.stat().st_size / 1024,
+            source_type=detected_source,
+            uploaded_by=uploaded_by,
+            used_ocr=used_ocr,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Không ghi được metadata rag_documents: %s", exc)
+
     return len(chunks)
 
 

@@ -152,19 +152,33 @@ def search_documents(
 
 def get_collection_stats() -> dict[str, int | list[str]]:
     """Trả về thống kê số chunk và danh sách file đã nạp trong ChromaDB."""
-    vectorstore = get_vectorstore()
-    data = vectorstore.get(include=["metadatas"])
-    ids = data.get("ids") or []
-    metadatas = data.get("metadatas") or []
-    sources = sorted(
-        {
-            str(m.get("source_file", "unknown"))
-            for m in metadatas
-            if isinstance(m, dict) and m.get("source_file")
-        }
-    )
+    counts = get_file_chunk_counts()
+    sources = sorted(counts.keys())
     return {
-        "total_chunks": len(ids),
+        "total_chunks": sum(counts.values()),
         "total_files": len(sources),
         "files": sources,
     }
+
+
+def get_file_chunk_counts() -> dict[str, int]:
+    """Đếm số chunk theo từng source_file đang có trong ChromaDB."""
+    vectorstore = get_vectorstore()
+    data = vectorstore.get(include=["metadatas"])
+    metadatas = data.get("metadatas") or []
+    counts: dict[str, int] = {}
+    for m in metadatas:
+        if isinstance(m, dict) and m.get("source_file"):
+            src = str(m["source_file"])
+            counts[src] = counts.get(src, 0) + 1
+    return counts
+
+
+def delete_document_by_source_file(filename: str) -> int:
+    """Xóa toàn bộ chunk thuộc một file cụ thể khỏi ChromaDB."""
+    vectorstore = get_vectorstore()
+    existing = vectorstore.get(where={"source_file": filename})
+    ids = existing.get("ids") or []
+    if ids:
+        vectorstore.delete(ids=ids)
+    return len(ids)

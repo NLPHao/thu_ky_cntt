@@ -1,4 +1,4 @@
-"""AI Agent điều phối bằng LangGraph (tối ưu cho Local AI qwen2.5:3b + Fallback + MemorySaver)."""
+"""AI Agent điều phối bằng LangGraph (Local AI qwen2.5:3b + Fallback + Lịch sử chat SQL bền vững)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
@@ -17,6 +17,12 @@ from app.agent.tools import (
     reset_turn_attachments,
 )
 from app.config import settings
+from app.db import (
+    append_chat_message,
+    ensure_chat_session,
+    get_chat_messages,
+    get_user_by_id,
+)
 from app.llm import clean_model_output, get_groq_llm, get_ollama_llm
 
 logger = logging.getLogger(__name__)
@@ -25,7 +31,7 @@ _MEMORY = MemorySaver()
 
 AGENT_SYSTEM_TEMPLATE = """Bạn là Thư ký ảo thông minh của Khoa Công nghệ Thông tin - Trường Đại học Nha Trang.
 Hôm nay là: {today_str} ({weekday_vi}).
-Vai trò người đang trò chuyện: {role_vi}.
+Người đang trò chuyện: {user_desc}.
 
 Quy tắc làm việc bắt buộc:
 1. Khi người dùng hỏi thông tin, quy chế, biểu mẫu, chương trình đào tạo, tuyển dụng hoặc thông báo của Khoa/Trường: LUÔN gọi `rag_search` trước. Nếu `rag_search` chưa có thông tin, gọi thêm `web_search`.
@@ -56,7 +62,6 @@ def _build_bound_llm(mode: str):
     cloud_bound = get_groq_llm(temperature=0.1).bind_tools(ALL_AGENT_TOOLS)
     if mode == "cloud":
         return cloud_bound.with_fallbacks([local_bound])
-    # mode == "hybrid": ưu tiên Local Ollama, lỗi mới fallback sang Groq
     return local_bound.with_fallbacks([cloud_bound])
 
 
@@ -79,9 +84,16 @@ def build_agent_graph(mode: str | None = None):
     return builder.compile(checkpointer=_MEMORY)
 
 
-# Cache graph theo chế độ + ghi nhớ vai trò gần nhất của mỗi thread_id
 _GRAPH_CACHE: dict[str, Any] = {}
 _THREAD_ROLES: dict[str, str] = {}
+
+
+def clear_memory_cache() -> None:
+    """Xóa bộ nhớ RAM tạm (dùng để kiểm thử khả năng khôi phục lịch sử từ SQL sau restart)."""
+    global _MEMORY
+    _MEMORY = MemorySaver()
+    _GRAPH_CACHE.clear()
+    _THREAD_ROLES.clear()
 
 
 def get_agent_graph(mode: str | None = None):
@@ -95,11 +107,11 @@ def run_agent_chat(
     message: str,
     thread_id: str = "default-session",
     role: str = "student",
+    user_id: int | None = None,
     mode: str | None = None,
 ) -> dict[str, Any]:
     """
-    Gửi 1 tin nhắn vào LangGraph AI Agent và nhận phản hồi hoàn chỉnh.
-    Có giới hạn vòng lặp (recursion_limit=8) để tránh model nhỏ lặp tool vô hạn.
+    Gửi 1 tin nhắn vào LangGraph AI Agent, tự động khôi phục & lưu lịch sử hội thoại bền vững vào SQL.
     """
     active_mode = (mode or settings.llm_mode).strip().lower()
     provider_label = (
@@ -108,12 +120,28 @@ def run_agent_chat(
         else f"Ollama Local ({settings.ollama_model})"
     )
 
+    user_info = get_user_by_id(user_id) if user_id is not None else None
+    effective_role = user_info["role"] if user_info else role
+    role_vi = "Giảng viên Khoa CNTT" if effective_role == "lecturer" else "Sinh viên Khoa CNTT"
+    user_desc = (
+        f"{user_info['full_name']} ({role_vi}, email: {user_info['email']})"
+        if user_info
+        else role_vi
+    )
+
     now = datetime.now()
-    role_vi = "Giảng viên Khoa CNTT" if role == "lecturer" else "Sinh viên Khoa CNTT"
     system_prompt = AGENT_SYSTEM_TEMPLATE.format(
         today_str=now.strftime("%Y-%m-%d %H:%M"),
         weekday_vi=WEEKDAYS_VI[now.weekday()],
-        role_vi=role_vi,
+        user_desc=user_desc,
+    )
+
+    # Đảm bảo phiên chat tồn tại trong SQL
+    ensure_chat_session(
+        thread_id=thread_id,
+        role=effective_role,
+        user_id=user_id,
+        first_message_preview=message,
     )
 
     reset_turn_attachments()
@@ -126,17 +154,28 @@ def run_agent_chat(
     existing_state = graph.get_state(config)
     existing_messages = existing_state.values.get("messages", []) if existing_state.values else []
     input_messages: list[Any] = []
+
     if not existing_messages:
         input_messages.append(SystemMessage(content=system_prompt))
-    elif _THREAD_ROLES.get(thread_id) != role:
-        # Người dùng vừa chuyển đổi nhanh vai trò Sinh viên <-> Giảng viên trên cùng phiên
+        # Khôi phục lịch sử chat trước đó từ SQL (nếu server vừa khởi động lại)
+        saved_history = get_chat_messages(thread_id, limit=20)
+        for item in saved_history:
+            if item["sender"] == "user":
+                input_messages.append(HumanMessage(content=item["content"]))
+            elif item["sender"] == "assistant":
+                input_messages.append(AIMessage(content=item["content"]))
+    elif _THREAD_ROLES.get(thread_id) != effective_role:
         input_messages.append(
-            SystemMessage(content=f"Cập nhật ngữ cảnh: người đang trò chuyện hiện chuyển sang vai trò {role_vi}.")
+            SystemMessage(content=f"Cập nhật ngữ cảnh: người đang trò chuyện hiện chuyển sang {user_desc}.")
         )
-    _THREAD_ROLES[thread_id] = role
-    input_messages.append(("user", message))
 
-    start_idx = len(existing_messages)
+    _THREAD_ROLES[thread_id] = effective_role
+    input_messages.append(HumanMessage(content=message))
+
+    # Lưu tin nhắn người dùng vào SQL ngay trước khi chạy
+    append_chat_message(thread_id=thread_id, sender="user", content=message)
+
+    start_idx = len(existing_messages) + len(input_messages) - 1
     result = graph.invoke({"messages": input_messages}, config=config)
 
     new_messages = result["messages"][start_idx:]
@@ -151,10 +190,23 @@ def run_agent_chat(
             final_reply = clean_model_output(str(msg.content))
             break
 
+    reply_text = final_reply or "Xin lỗi, tôi chưa tạo được câu trả lời phù hợp."
+    attachments = get_turn_attachments()
+
+    # Lưu phản hồi của AI Agent vào SQL bền vững
+    append_chat_message(
+        thread_id=thread_id,
+        sender="assistant",
+        content=reply_text,
+        provider=provider_label,
+        tools_used=tools_used,
+        attachments=attachments,
+    )
+
     return {
-        "reply": final_reply or "Xin lỗi, tôi chưa tạo được câu trả lời phù hợp.",
+        "reply": reply_text,
         "thread_id": thread_id,
         "provider": provider_label,
         "tools_used": tools_used,
-        "attachments": get_turn_attachments(),
+        "attachments": attachments,
     }

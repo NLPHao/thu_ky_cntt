@@ -24,10 +24,15 @@ class Settings(BaseSettings):
     groq_model: str = "openai/gpt-oss-120b"
     groq_timeout: int = 15
 
-    # Đường dẫn dữ liệu cục bộ
+    # Đường dẫn dữ liệu cục bộ & Chuỗi kết nối SQL (SQLAlchemy)
+    # Mặc định chạy SQLite cục bộ; có thể đổi 1 dòng trong .env sang:
+    #   PostgreSQL : postgresql+psycopg2://user:pass@localhost:5432/thu_ky_cntt
+    #   MySQL      : mysql+pymysql://user:pass@localhost:3306/thu_ky_cntt
+    #   SQL Server : mssql+pyodbc://user:pass@localhost/thu_ky_cntt?driver=ODBC+Driver+17+for+SQL+Server
     data_raw_dir: str = "./data_raw"
     chroma_db_dir: str = "./chroma_db"
     sqlite_db_path: str = "./app_data.db"
+    database_url: str = ""
 
     # Email Tool (Google App Password - tùy chọn)
     email_address: str = ""
@@ -61,6 +66,20 @@ class Settings(BaseSettings):
     def resolved_sqlite_db_path(self) -> Path:
         path = Path(self.sqlite_db_path)
         return path if path.is_absolute() else (BACKEND_DIR / path).resolve()
+
+    @property
+    def resolved_database_url(self) -> str:
+        raw = self.database_url.strip()
+        if not raw:
+            sqlite_path = self.resolved_sqlite_db_path
+            sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+            return f"sqlite:///{sqlite_path.as_posix()}"
+        if raw.startswith("sqlite:///./"):
+            rel = raw.removeprefix("sqlite:///./")
+            abs_path = (BACKEND_DIR / rel).resolve()
+            abs_path.parent.mkdir(parents=True, exist_ok=True)
+            return f"sqlite:///{abs_path.as_posix()}"
+        return raw
 
 
 settings = Settings()
