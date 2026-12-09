@@ -51,8 +51,12 @@ export default function ScheduleEmailPanel({
   const [reviewNotes, setReviewNotes] = useState<Record<number, string>>({});
   const [loadingAppts, setLoadingAppts] = useState(false);
 
-  // Form tạo lịch hẹn (cho Quản trị Khoa / Giảng viên ghi nhận trực tiếp)
-  const [studentName, setStudentName] = useState("Nguyễn Văn An");
+  const isStudent = activeUser.role === "student";
+
+  // Form đặt lịch hẹn
+  const [studentName, setStudentName] = useState(
+    isStudent ? activeUser.full_name : "Nguyễn Văn An"
+  );
   const [lecturerName, setLecturerName] = useState(
     activeUser.role === "lecturer" ? activeUser.full_name : "Trần Văn Khoa"
   );
@@ -101,8 +105,11 @@ export default function ScheduleEmailPanel({
   };
 
   useEffect(() => {
+    setStudentName(isStudent ? activeUser.full_name : "Nguyễn Văn An");
     loadSchedule(statusFilter);
-    loadEmails();
+    if (!isStudent) {
+      loadEmails();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter, activeUser.id]);
 
@@ -237,12 +244,14 @@ export default function ScheduleEmailPanel({
         <TabsList className="mb-3">
           <TabsTrigger value="appointments" className="gap-1.5">
             <Calendar className="h-4 w-4" />
-            Quản lý Lịch hẹn ({appointments.length})
+            {isStudent ? `Lịch hẹn của bạn (${appointments.length})` : `Quản lý Lịch hẹn (${appointments.length})`}
           </TabsTrigger>
-          <TabsTrigger value="emails" className="gap-1.5">
-            <Mail className="h-4 w-4" />
-            Quản lý Hộp thư ({emailLogs.length})
-          </TabsTrigger>
+          {!isStudent && (
+            <TabsTrigger value="emails" className="gap-1.5">
+              <Mail className="h-4 w-4" />
+              Quản lý Hộp thư ({emailLogs.length})
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="appointments" className="space-y-4">
@@ -279,7 +288,9 @@ export default function ScheduleEmailPanel({
               <Card className="p-4">
                 <div className="mb-3 flex items-center gap-2">
                   <CalendarPlus className="h-4 w-4 text-[#0B3B68]" />
-                  <h3 className="text-sm font-semibold text-slate-900">Ghi nhận lịch hẹn mới</h3>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    {isStudent ? "Đăng ký lịch hẹn gặp giảng viên" : "Ghi nhận lịch hẹn mới"}
+                  </h3>
                 </div>
                 <form onSubmit={handleBook} className="space-y-3">
                   <div>
@@ -287,8 +298,9 @@ export default function ScheduleEmailPanel({
                       Họ tên sinh viên
                     </label>
                     <Input
-                      value={studentName}
+                      value={isStudent ? activeUser.full_name : studentName}
                       onChange={(e) => setStudentName(e.target.value)}
+                      disabled={isStudent}
                       placeholder="Nguyễn Văn An"
                       className="text-sm"
                     />
@@ -358,10 +370,14 @@ export default function ScheduleEmailPanel({
                   <h3 className="text-sm font-semibold text-slate-900">
                     {activeUser.role === "admin"
                       ? "Toàn bộ lịch hẹn của Khoa"
+                      : isStudent
+                      ? "Danh sách lịch hẹn của bạn"
                       : `Lịch hẹn của giảng viên ${activeUser.full_name}`}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Xem chi tiết và phê duyệt hoặc từ chối các yêu cầu đang chờ duyệt.
+                    {isStudent
+                      ? "Theo dõi trạng thái phê duyệt và lưu lịch đã duyệt vào Google Calendar."
+                      : "Xem chi tiết và phê duyệt hoặc từ chối các yêu cầu đang chờ duyệt."}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -459,7 +475,7 @@ export default function ScheduleEmailPanel({
                         </div>
                       )}
 
-                      {appt.status === "Pending" && (
+                      {!isStudent && appt.status === "Pending" && (
                         <div className="mt-3 space-y-2 rounded-lg border border-amber-100 bg-amber-50/50 p-2.5">
                           <Input
                             value={reviewNotes[appt.id] || ""}

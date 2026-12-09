@@ -44,8 +44,7 @@ export default function HomePage() {
   const [backendOnline, setBackendOnline] = useState<boolean>(true);
   const [pendingCount, setPendingCount] = useState<number>(0);
 
-  const canAccessSchedule =
-    currentUser?.role === "lecturer" || currentUser?.role === "admin";
+  const canAccessSchedule = Boolean(currentUser);
   const canAccessKnowledge = currentUser?.role === "admin";
 
   const refreshSystemStatus = async (user: UserAccount | null = currentUser) => {
@@ -214,8 +213,8 @@ export default function HomePage() {
                 }`}
               >
                 <CalendarClock className="h-4 w-4" />
-                2. Lịch hẹn &amp; Hộp thư
-                {pendingCount > 0 && (
+                {currentUser.role === "student" ? "2. Lịch hẹn của tôi" : "2. Lịch hẹn & Hộp thư"}
+                {currentUser.role !== "student" && pendingCount > 0 && (
                   <span className="ml-0.5 rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
                     {pendingCount}
                   </span>

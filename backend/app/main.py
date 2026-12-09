@@ -367,11 +367,11 @@ def download_file_endpoint(
     return FileResponse(path=str(found), filename=found.name)
 
 
-# === TAB 2: Lịch hẹn & Hộp thư (CHỈ lecturer | admin) ===
+# === TAB 2: Lịch hẹn (student xem/đặt của mình; lecturer xem/duyệt của mình; admin toàn quyền) & Hộp thư (lecturer | admin) ===
 @app.get("/api/office-hours")
 def get_office_hours_endpoint(
     lecturer_name: str | None = None,
-    _: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+    _: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
 ) -> dict[str, Any]:
     return {"items": list_office_hours(lecturer_name)}
 
@@ -380,9 +380,18 @@ def get_office_hours_endpoint(
 def get_appointments_endpoint(
     lecturer_name: str | None = None,
     status: str | None = None,
-    current_user: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+    current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
 ) -> dict[str, Any]:
-    # Giảng viên chỉ xem lịch hẹn của mình; Quản trị Khoa xem tất cả
+    # Sinh viên chỉ xem lịch hẹn của chính mình; Giảng viên xem lịch của mình; Quản trị Khoa xem tất cả
+    if current_user["role"] == "student":
+        return {
+            "items": list_appointments(
+                status=status,
+                student_user_id=current_user["id"],
+                student_email=current_user["email"],
+                student_name=current_user["full_name"],
+            )
+        }
     scoped_lecturer = lecturer_name if current_user["role"] == "admin" else current_user["full_name"]
     return {"items": list_appointments(lecturer_name=scoped_lecturer, status=status)}
 
@@ -390,18 +399,20 @@ def get_appointments_endpoint(
 @app.post("/api/appointments")
 def create_appointment_endpoint(
     payload: AppointmentCreateRequest,
-    current_user: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+    current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
 ) -> dict[str, Any]:
+    # Nếu là sinh viên, bắt buộc dùng đúng họ tên / MSSV / email của tài khoản đang đăng nhập
+    is_student = current_user["role"] == "student"
     try:
         record = create_appointment(
-            student_name=payload.student_name,
+            student_name=current_user["full_name"] if is_student else payload.student_name,
             lecturer_name=payload.lecturer_name,
             date_str=payload.date,
             time_slot=payload.time_slot,
             reason=payload.reason,
-            student_id=payload.student_id,
-            student_email=payload.student_email,
-            student_user_id=current_user["id"],
+            student_id=current_user["student_id"] if is_student else payload.student_id,
+            student_email=current_user["email"] if is_student else payload.student_email,
+            student_user_id=current_user["id"] if is_student else None,
         )
         return {"item": record}
     except ValueError as exc:
@@ -434,11 +445,19 @@ def review_appointment_endpoint(
 @app.get("/api/appointments/{appointment_id}/ics")
 def download_appointment_ics_endpoint(
     appointment_id: int,
-    _: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+    current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
 ) -> Response:
     appt = get_appointment_by_id(appointment_id)
     if appt is None:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy lịch hẹn #{appointment_id}.")
+    if current_user["role"] == "student":
+        owns = (
+            appt.get("student_user_id") == current_user["id"]
+            or (appt.get("student_email") or "").lower() == current_user["email"].lower()
+            or (appt.get("student_name") or "").lower() == current_user["full_name"].lower()
+        )
+        if not owns:
+            raise HTTPException(status_code=403, detail="Bạn không có quyền tải lịch hẹn của người khác.")
     ics_body = build_ics_content(appt)
     return Response(
         content=ics_body,

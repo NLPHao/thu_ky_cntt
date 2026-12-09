@@ -487,7 +487,12 @@ def list_appointments(
     lecturer_name: str | None = None,
     status: str | None = None,
     date_str: str | None = None,
+    student_user_id: int | None = None,
+    student_name: str | None = None,
+    student_email: str | None = None,
 ) -> list[dict[str, Any]]:
+    from sqlalchemy import or_
+
     with get_session() as session:
         stmt = select(Appointment).order_by(Appointment.date.desc(), Appointment.time_slot.asc(), Appointment.id.desc())
         if lecturer_name:
@@ -497,6 +502,17 @@ def list_appointments(
             stmt = stmt.where(Appointment.status == status)
         if date_str:
             stmt = stmt.where(Appointment.date == normalize_date_str(date_str))
+
+        student_filters = []
+        if student_user_id is not None:
+            student_filters.append(Appointment.student_user_id == student_user_id)
+        if student_email:
+            student_filters.append(func.lower(Appointment.student_email) == student_email.strip().lower())
+        if student_name:
+            student_filters.append(func.lower(Appointment.student_name) == student_name.strip().lower())
+        if student_filters:
+            stmt = stmt.where(or_(*student_filters))
+
         rows = session.scalars(stmt).all()
     return [_appt_to_dict(r) for r in rows]
 

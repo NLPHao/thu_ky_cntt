@@ -25,7 +25,7 @@ const DEMO_ACCOUNTS = [
     password: "ntu123456",
   },
   {
-    label: "Sinh viên CNTT (Tab 1)",
+    label: "Sinh viên CNTT (Trò chuyện & Lịch hẹn)",
     email: "an.nv.65cntt@ntu.edu.vn",
     password: "ntu123456",
   },
