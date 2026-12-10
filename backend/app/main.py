@@ -256,8 +256,11 @@ def login_endpoint(payload: LoginRequest) -> dict[str, Any]:
 
 
 @app.post("/api/auth/register")
-def register_student_endpoint(payload: RegisterStudentRequest) -> dict[str, Any]:
-    """Đăng ký tài khoản Sinh viên Khoa CNTT (bắt buộc email đuôi cntt@ntu.edu.vn)."""
+def register_student_endpoint(
+    payload: RegisterStudentRequest,
+    _: dict[str, Any] = Depends(require_roles("admin")),
+) -> dict[str, Any]:
+    """Chỉ Quản trị Khoa mới có quyền cấp tài khoản Sinh viên Khoa CNTT (đuôi cntt@ntu.edu.vn)."""
     try:
         user = register_student_user(
             email=payload.email,
@@ -268,10 +271,8 @@ def register_student_endpoint(payload: RegisterStudentRequest) -> dict[str, Any]
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    access_token = create_access_token(user)
     return {
-        "access_token": access_token,
-        "token_type": "bearer",
+        "created": True,
         "user": user,
     }
 

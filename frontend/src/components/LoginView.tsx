@@ -1,53 +1,38 @@
 "use client";
 
 import React, { useState } from "react";
-import { GraduationCap, KeyRound, Loader2, Lock, Mail, ShieldCheck, UserCheck, UserPlus } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { UserAccount, loginApi, registerStudentApi, saveToken } from "@/lib/api";
+import { UserAccount, loginApi, saveToken } from "@/lib/api";
 
 interface LoginViewProps {
   onAuthenticated: (user: UserAccount) => void;
 }
 
 const DEMO_ACCOUNTS = [
-  {
-    label: "Quản trị Khoa (3 Tab)",
-    email: "quantrikhoa@ntu.edu.vn",
-    password: "ntu123456",
-  },
-  {
-    label: "Giảng viên (Tab 1 & 2)",
-    email: "khoatv@ntu.edu.vn",
-    password: "ntu123456",
-  },
-  {
-    label: "Sinh viên CNTT (Trò chuyện & Lịch hẹn)",
-    email: "an.nv.65cntt@ntu.edu.vn",
-    password: "ntu123456",
-  },
+  { label: "Quản trị Khoa", email: "quantrikhoa@ntu.edu.vn", password: "ntu123456" },
+  { label: "Giảng viên", email: "khoatv@ntu.edu.vn", password: "ntu123456" },
+  { label: "Sinh viên CNTT", email: "an.nv.65cntt@ntu.edu.vn", password: "ntu123456" },
 ];
 
 export default function LoginView({ onAuthenticated }: LoginViewProps) {
-  const [loginEmail, setLoginEmail] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
-  const [regName, setRegName] = useState("");
-  const [regStudentId, setRegStudentId] = useState("");
-  const [regEmail, setRegEmail] = useState("");
-  const [regPassword, setRegPassword] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [showDemoPicker, setShowDemoPicker] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setInfoMsg(null);
     setBusy(true);
     try {
-      const res = await loginApi(loginEmail.trim(), loginPassword);
-      saveToken(res.access_token);
+      const res = await loginApi(email.trim(), password);
+      saveToken(res.access_token, rememberMe);
       onAuthenticated(res.user);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Đăng nhập không thành công.");
@@ -56,203 +41,207 @@ export default function LoginView({ onAuthenticated }: LoginViewProps) {
     }
   };
 
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setBusy(true);
-    try {
-      const res = await registerStudentApi({
-        full_name: regName.trim(),
-        student_id: regStudentId.trim(),
-        email: regEmail.trim(),
-        password: regPassword,
-      });
-      saveToken(res.access_token);
-      onAuthenticated(res.user);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Đăng ký tài khoản không thành công.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-[#F3F7FB] via-white to-[#EAF1F8] p-4">
-      <div className="w-full max-w-md space-y-5">
-        {/* Biểu trưng Khoa CNTT ĐH Nha Trang */}
-        <div className="text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0B3B68] text-white shadow-sm">
-            <GraduationCap className="h-8 w-8" />
+    <div className="flex min-h-[100dvh] flex-col justify-between overflow-x-hidden bg-[#FAF8F5] text-[#221B1D]">
+      {/* Top bar tối giản */}
+      <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-5 py-6 sm:px-8 sm:py-8">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#221B1D] shadow-2xs">
+            <span className="flex items-center gap-1">
+              <span className="h-3.5 w-1 rounded-full bg-[#C85A32]" />
+              <span className="h-3.5 w-1 rounded-full bg-[#C85A32]" />
+            </span>
           </div>
-          <h1 className="text-xl font-bold text-[#0B3B68]">
-            Thư ký ảo Khoa Công nghệ Thông tin
+          <span className="text-lg font-bold tracking-tight text-[#221B1D]">
+            thư ký cntt
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.16em] text-[#6B6560] uppercase">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#C85A32]" />
+          <span>KHOA CNTT • NTU</span>
+        </div>
+      </header>
+
+      {/* Khối form đăng nhập căn giữa chuẩn Mobile / iPad / Laptop */}
+      <main className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center px-5 py-6 sm:px-6">
+        <div className="mb-8">
+          <h1 className="text-3xl font-bold tracking-tight text-[#221B1D] sm:text-4xl">
+            Chào mừng trở lại.
           </h1>
-          <p className="mt-1 text-xs text-slate-500">
-            Trường Đại học Nha Trang • Cổng hỗ trợ học vụ nội bộ
+          <p className="mt-2 text-sm text-[#6B6560] sm:text-[15px]">
+            Đăng nhập bằng tài khoản do Khoa Công nghệ Thông tin cấp.
           </p>
         </div>
 
-        <Card className="p-5 shadow-sm">
-          <Tabs defaultValue="login" className="w-full" onValueChange={() => setErrorMsg(null)}>
-            <TabsList className="mb-4 grid w-full grid-cols-2">
-              <TabsTrigger value="login" className="gap-1.5 text-xs">
-                <Lock className="h-3.5 w-3.5" /> Đăng nhập
-              </TabsTrigger>
-              <TabsTrigger value="register" className="gap-1.5 text-xs">
-                <UserPlus className="h-3.5 w-3.5" /> Đăng ký Sinh viên
-              </TabsTrigger>
-            </TabsList>
+        {errorMsg && (
+          <div className="mb-4 rounded-xl border border-[#E5B4A8] bg-[#FDF1EE] px-4 py-3 text-xs font-medium text-[#9B2C18]">
+            {errorMsg}
+          </div>
+        )}
 
-            {errorMsg && (
-              <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                {errorMsg}
-              </div>
+        {infoMsg && (
+          <div className="mb-4 rounded-xl border border-[#DFD8CE] bg-[#F3EFE9] px-4 py-3 text-xs text-[#4A443F]">
+            {infoMsg}
+          </div>
+        )}
+
+        <form onSubmit={handleLogin} className="space-y-5">
+          {/* Email */}
+          <div>
+            <label
+              htmlFor="login-email"
+              className="mb-2 block text-[13px] font-semibold text-[#221B1D]"
+            >
+              Địa chỉ email trường
+            </label>
+            <div className="relative">
+              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8C857F]" />
+              <input
+                id="login-email"
+                type="email"
+                required
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="ten@ntu.edu.vn hoặc ten.cntt@ntu.edu.vn"
+                className="h-12 w-full rounded-xl border border-[#DCD6CE] bg-white pl-10 pr-4 text-sm text-[#221B1D] placeholder:text-[#9A938C] transition focus:border-[#221B1D] focus:outline-none focus:ring-2 focus:ring-[#221B1D]/10"
+              />
+            </div>
+          </div>
+
+          {/* Mật khẩu */}
+          <div>
+            <label
+              htmlFor="login-password"
+              className="mb-2 block text-[13px] font-semibold text-[#221B1D]"
+            >
+              Mật khẩu
+            </label>
+            <div className="relative">
+              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8C857F]" />
+              <input
+                id="login-password"
+                type={showPassword ? "text" : "password"}
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Nhập mật khẩu được Khoa cấp"
+                className="h-12 w-full rounded-xl border border-[#DCD6CE] bg-white pl-10 pr-12 text-sm text-[#221B1D] placeholder:text-[#9A938C] transition focus:border-[#221B1D] focus:outline-none focus:ring-2 focus:ring-[#221B1D]/10"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[#7E7771] transition hover:text-[#221B1D]"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Ghi nhớ đăng nhập & Quên mật khẩu */}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2.5 text-sm text-[#5E5853] select-none">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="h-4 w-4 rounded border-[#CFC8BE] accent-[#221B1D]"
+              />
+              <span>Ghi nhớ đăng nhập</span>
+            </label>
+
+            <button
+              type="button"
+              onClick={() =>
+                setInfoMsg(
+                  "Tài khoản và mật khẩu do Khoa CNTT cấp. Vui lòng liên hệ Văn phòng Khoa CNTT (Phòng B2.04) hoặc email cntt@ntu.edu.vn để được hỗ trợ cấp lại mật khẩu."
+                )
+              }
+              className="min-h-[40px] px-1 text-sm font-medium text-[#B44327] transition hover:underline"
+            >
+              Quên mật khẩu?
+            </button>
+          </div>
+
+          {/* Nút Đăng nhập chính */}
+          <button
+            type="submit"
+            disabled={busy}
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#221B1D] px-5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#352C2F] disabled:opacity-60"
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <>
+                <span>Đăng nhập</span>
+                <ArrowRight className="h-4 w-4" />
+              </>
             )}
+          </button>
+        </form>
 
-            <TabsContent value="login">
-              <form onSubmit={handleLogin} className="space-y-3.5">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Email Trường Đại học Nha Trang
-                  </label>
-                  <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                    <Input
-                      type="email"
-                      required
-                      value={loginEmail}
-                      onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="ten@ntu.edu.vn hoặc ten.65cntt@ntu.edu.vn"
-                      className="pl-9 text-sm"
-                    />
-                  </div>
-                </div>
+        {/* Ghi chú kín đáo & tùy chọn điền nhanh kiểm thử */}
+        <div className="mt-6 text-center">
+          <button
+            type="button"
+            onClick={() => setShowDemoPicker((v) => !v)}
+            className="min-h-[40px] px-2 text-xs text-[#8A837C] transition hover:text-[#221B1D]"
+          >
+            {showDemoPicker ? "Ẩn tài khoản kiểm thử" : "Chọn nhanh tài khoản kiểm thử"}
+          </button>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Mật khẩu</label>
-                  <div className="relative">
-                    <KeyRound className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                    <Input
-                      type="password"
-                      required
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Nhập mật khẩu"
-                      className="pl-9 text-sm"
-                    />
-                  </div>
-                </div>
-
-                <Button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full bg-[#0B3B68] hover:bg-[#092E52]"
+          {showDemoPicker && (
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {DEMO_ACCOUNTS.map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  onClick={() => {
+                    setEmail(acc.email);
+                    setPassword(acc.password);
+                    setErrorMsg(null);
+                  }}
+                  className="min-h-[42px] rounded-xl border border-[#E2DDD5] bg-white px-3 py-2 text-xs font-medium text-[#221B1D] transition hover:border-[#221B1D]"
                 >
-                  {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-                  Đăng nhập hệ thống
-                </Button>
-              </form>
+                  {acc.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </main>
 
-              {/* Quy định đuôi email */}
-              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-600">
-                <p className="font-semibold text-slate-700">Quy định tài khoản truy cập:</p>
-                <p>• Giảng viên &amp; Cán bộ Khoa: email đuôi <strong>@ntu.edu.vn</strong></p>
-                <p>• Sinh viên Khoa CNTT: email đuôi <strong>cntt@ntu.edu.vn</strong></p>
-              </div>
-
-              {/* Nút điền nhanh phục vụ kiểm thử 3 vai trò */}
-              <div className="mt-3 space-y-1.5">
-                <p className="text-[11px] font-medium text-slate-500">Điền nhanh tài khoản mẫu:</p>
-                <div className="grid grid-cols-1 gap-1.5">
-                  {DEMO_ACCOUNTS.map((acc) => (
-                    <button
-                      key={acc.email}
-                      type="button"
-                      onClick={() => {
-                        setLoginEmail(acc.email);
-                        setLoginPassword(acc.password);
-                        setErrorMsg(null);
-                      }}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-left text-xs transition hover:border-[#0B3B68]/40 hover:bg-[#0B3B68]/5"
-                    >
-                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
-                        {acc.email.includes("cntt@") ? (
-                          <UserCheck className="h-3.5 w-3.5 text-sky-700" />
-                        ) : (
-                          <ShieldCheck className="h-3.5 w-3.5 text-[#0B3B68]" />
-                        )}
-                        {acc.label}
-                      </span>
-                      <span className="text-[11px] text-slate-500">{acc.email}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </TabsContent>
-
-            <TabsContent value="register">
-              <form onSubmit={handleRegister} className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Họ và tên</label>
-                  <Input
-                    required
-                    value={regName}
-                    onChange={(e) => setRegName(e.target.value)}
-                    placeholder="Nguyễn Văn An"
-                    className="text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Mã số sinh viên
-                  </label>
-                  <Input
-                    value={regStudentId}
-                    onChange={(e) => setRegStudentId(e.target.value)}
-                    placeholder="6513xxxx"
-                    className="text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Email sinh viên Khoa CNTT (bắt buộc đuôi cntt@ntu.edu.vn)
-                  </label>
-                  <Input
-                    type="email"
-                    required
-                    value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
-                    placeholder="ten.65cntt@ntu.edu.vn"
-                    className="text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">
-                    Mật khẩu (tối thiểu 6 ký tự)
-                  </label>
-                  <Input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={regPassword}
-                    onChange={(e) => setRegPassword(e.target.value)}
-                    placeholder="Nhập mật khẩu"
-                    className="text-sm"
-                  />
-                </div>
-                <Button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full bg-[#0B3B68] hover:bg-[#092E52]"
-                >
-                  {busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-                  Tạo tài khoản Sinh viên CNTT
-                </Button>
-              </form>
-            </TabsContent>
-          </Tabs>
-        </Card>
-      </div>
+      {/* Footer tối giản */}
+      <footer className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-6 text-xs text-[#7E7771] sm:px-8 sm:py-8">
+        <span>© Khoa CNTT — Trường Đại học Nha Trang</span>
+        <div className="flex items-center gap-5">
+          <button
+            type="button"
+            onClick={() =>
+              setInfoMsg(
+                "Quy định email truy cập: Giảng viên và Cán bộ Khoa dùng đuôi @ntu.edu.vn; Sinh viên Khoa CNTT dùng đuôi cntt@ntu.edu.vn."
+              )
+            }
+            className="min-h-[36px] transition hover:text-[#221B1D]"
+          >
+            Quy định truy cập
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setInfoMsg(
+                "Văn phòng Khoa CNTT: Phòng B2.04, Tòa nhà Đa năng — ĐH Nha Trang. Giờ làm việc: 07h30–11h30 và 13h30–17h00 (Thứ 2 – Thứ 6)."
+              )
+            }
+            className="min-h-[36px] transition hover:text-[#221B1D]"
+          >
+            Hỗ trợ học vụ
+          </button>
+        </div>
+      </footer>
     </div>
   );
 }

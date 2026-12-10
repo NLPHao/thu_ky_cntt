@@ -25,7 +25,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="vi"
       className={`${beVietnamPro.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-[#F5F7FB] font-sans text-slate-900">{children}</body>
+      <body className="min-h-[100dvh] overflow-x-hidden bg-[#FAF8F5] font-sans text-[#221B1D]">
+        {children}
+      </body>
     </html>
   );
 }

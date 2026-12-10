@@ -27,8 +27,14 @@ lịch hẹn, trả lời email…
   3. `appointment_tool`: Kiểm tra lịch trống và đặt lịch hẹn (lưu SQLite + đồng bộ Google Calendar). Bắt buộc có trạng thái `Pending` để Giảng viên duyệt (HITL), trừ khung giờ `Office Hours` cố định thì tự động duyệt.
   4. `email_tool`: Đọc, tóm tắt và soạn/gửi email qua Python `smtplib` / `imaplib` (dùng Google App Password cho gọn, không cần OAuth2 phức tạp).
 - **Backend:** FastAPI (`D:\thuky_ao_cntt\backend`).
-- **Frontend:** Next.js + TypeScript + shadcn/ui (`D:\thuky_ao_cntt\frontend`).
-  - Giản lược xác thực: Dùng 2 tài khoản mẫu chuyển đổi nhanh (**Sinh viên** và **Giảng viên**) để tập trung vào lõi AI Agent.
+- **Frontend & Quy chuẩn Responsive đa thiết bị (`D:\thuky_ao_cntt\frontend`):**
+  - **Tech Stack:** Next.js (App Router) + TypeScript + Tailwind CSS + `shadcn/ui` + Lucide Icons.
+  - **Nguyên tắc thiết kế bắt buộc (Mobile-First Responsive):**
+    1. **Tương thích mọi kích thước màn hình:** Mọi trang và component đều phải hiển thị chuẩn trên Mobile (`< 640px`), Tablet/iPad (`768px - 1024px`) và Laptop/Desktop (`>= 1024px`), tuyệt đối không để tràn ngang (`overflow-x-hidden`).
+    2. **Điều hướng & Sidebar thích ứng:** Trên Desktop (`lg:`) hiển thị Sidebar cố định bên trái; trên Mobile và iPad (`< lg`) tự động thu gọn thành nút Hamburger mở dạng ngăn kéo trượt (`Sheet` component của `shadcn/ui`).
+    3. **Khung Chat chuẩn Mobile:** Sử dụng chiều cao động `h-[100dvh]` thay cho `h-screen` để khung nhập tin nhắn luôn hiển thị đầy đủ khi bàn phím ảo trên điện thoại bật lên hoặc khi thanh địa chỉ trình duyệt co giãn. Bong bóng chat giới hạn độ rộng `max-w-[85%] sm:max-w-[75%]`.
+    4. **Bảng dữ liệu & Lưới thích ứng:** Các danh sách (Lịch hẹn chờ duyệt, Email, Tài liệu RAG) dùng lưới `grid-cols-1 md:grid-cols-2 lg:grid-cols-3` hoặc tự động chuyển từ dạng Bảng (`Table`) trên Laptop sang dạng Thẻ xếp dọc (`Card`) trên Mobile.
+    5. **Thao tác cảm ứng:** Các nút bấm, tab chuyển đổi trên màn hình nhỏ phải có kích thước tối thiểu `40px - 44px` và khoảng cách thoáng để dễ chạm trên iPad/điện thoại.
   - 3 màn hình chính: Khung Chat (có hiển thị trạng thái gọi tool), Tab Quản lý/Duyệt lịch hẹn & Email, Tab Upload tài liệu RAG.
 
 ## 3. Lộ trình triển khai cuốn chiếu (4 tuần)

@@ -45,15 +45,14 @@ export default function ScheduleEmailPanel({
   activeUser,
   onAppointmentsUpdated,
 }: ScheduleEmailPanelProps) {
+  const isStudent = activeUser.role === "student";
+
   const [officeHours, setOfficeHours] = useState<OfficeHourItem[]>([]);
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [reviewNotes, setReviewNotes] = useState<Record<number, string>>({});
   const [loadingAppts, setLoadingAppts] = useState(false);
 
-  const isStudent = activeUser.role === "student";
-
-  // Form đặt lịch hẹn
   const [studentName, setStudentName] = useState(
     isStudent ? activeUser.full_name : "Nguyễn Văn An"
   );
@@ -65,7 +64,6 @@ export default function ScheduleEmailPanel({
   const [apptReason, setApptReason] = useState("");
   const [bookingBusy, setBookingBusy] = useState(false);
 
-  // Hộp thư
   const [inbox, setInbox] = useState<EmailInboxItem[]>([]);
   const [emailLogs, setEmailLogs] = useState<EmailLogItem[]>([]);
   const [mailTo, setMailTo] = useState("khoatv@ntu.edu.vn");
@@ -227,13 +225,13 @@ export default function ScheduleEmailPanel({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 overflow-x-hidden pb-6">
       {feedback && (
         <div
-          className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
+          className={`rounded-xl border px-4 py-3 text-xs font-medium ${
             feedback.type === "ok"
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-700"
+              : "border-[#E5B4A8] bg-[#FDF1EE] text-[#9B2C18]"
           }`}
         >
           {feedback.text}
@@ -241,146 +239,142 @@ export default function ScheduleEmailPanel({
       )}
 
       <Tabs defaultValue="appointments" className="w-full">
-        <TabsList className="mb-3">
-          <TabsTrigger value="appointments" className="gap-1.5">
+        <TabsList className="mb-4 h-11 w-full justify-start sm:w-auto">
+          <TabsTrigger value="appointments" className="min-h-[40px] flex-1 gap-1.5 px-4 sm:flex-initial">
             <Calendar className="h-4 w-4" />
             {isStudent ? `Lịch hẹn của bạn (${appointments.length})` : `Quản lý Lịch hẹn (${appointments.length})`}
           </TabsTrigger>
           {!isStudent && (
-            <TabsTrigger value="emails" className="gap-1.5">
+            <TabsTrigger value="emails" className="min-h-[40px] flex-1 gap-1.5 px-4 sm:flex-initial">
               <Mail className="h-4 w-4" />
-              Quản lý Hộp thư ({emailLogs.length})
+              Hộp thư ({emailLogs.length})
             </TabsTrigger>
           )}
         </TabsList>
 
         <TabsContent value="appointments" className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            {/* Cột trái: Khung giờ tiếp sinh viên + Ghi nhận lịch nhanh */}
-            <div className="space-y-4 lg:col-span-5">
-              <Card className="p-4">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Lịch tiếp sinh viên cố định (Office Hours)
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Các lịch đặt trong khung giờ cố định được hệ thống xác nhận tự động.
-                </p>
-                <div className="mt-3 space-y-2">
-                  {officeHours.map((slot) => (
-                    <div
-                      key={slot.id}
-                      className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs"
-                    >
-                      <div className="flex items-center justify-between font-medium text-slate-800">
-                        <span>{slot.lecturer_name}</span>
-                        <Badge variant="outline" className="text-[11px]">
-                          {slot.day_name} • {slot.start_time}–{slot.end_time}
-                        </Badge>
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        {slot.room} • {slot.lecturer_email}
-                      </p>
-                    </div>
-                  ))}
+          {/* Lịch tiếp sinh viên cố định — lưới chuẩn Mobile 1 / iPad 2 / Laptop 3 cột */}
+          <Card className="border-[#E6E0D8] bg-white p-4">
+            <h3 className="text-sm font-semibold text-[#221B1D]">
+              Lịch tiếp sinh viên cố định (Office Hours)
+            </h3>
+            <p className="mt-0.5 text-xs text-[#6B6560]">
+              Các lịch đặt trong khung giờ cố định được hệ thống xác nhận tự động.
+            </p>
+            <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+              {officeHours.map((slot) => (
+                <div
+                  key={slot.id}
+                  className="rounded-xl border border-[#E6E0D8] bg-[#FAF8F5] p-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 font-semibold text-[#221B1D]">
+                    <span>{slot.lecturer_name}</span>
+                    <Badge variant="outline" className="border-[#DCD6CE] bg-white text-[11px]">
+                      {slot.day_name} • {slot.start_time}–{slot.end_time}
+                    </Badge>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-[#6B6560]">
+                    {slot.room} • {slot.lecturer_email}
+                  </p>
                 </div>
-              </Card>
-
-              <Card className="p-4">
-                <div className="mb-3 flex items-center gap-2">
-                  <CalendarPlus className="h-4 w-4 text-[#0B3B68]" />
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    {isStudent ? "Đăng ký lịch hẹn gặp giảng viên" : "Ghi nhận lịch hẹn mới"}
-                  </h3>
-                </div>
-                <form onSubmit={handleBook} className="space-y-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Họ tên sinh viên
-                    </label>
-                    <Input
-                      value={isStudent ? activeUser.full_name : studentName}
-                      onChange={(e) => setStudentName(e.target.value)}
-                      disabled={isStudent}
-                      placeholder="Nguyễn Văn An"
-                      className="text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Giảng viên tiếp nhận
-                    </label>
-                    <Input
-                      value={lecturerName}
-                      onChange={(e) => setLecturerName(e.target.value)}
-                      placeholder="Trần Văn Khoa"
-                      className="text-sm"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Ngày hẹn
-                      </label>
-                      <Input
-                        type="date"
-                        value={apptDate}
-                        onChange={(e) => setApptDate(e.target.value)}
-                        className="text-sm"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-slate-700">
-                        Giờ hẹn
-                      </label>
-                      <Input
-                        type="time"
-                        value={apptTime}
-                        onChange={(e) => setApptTime(e.target.value)}
-                        className="text-sm"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-700">
-                      Nội dung trao đổi
-                    </label>
-                    <Textarea
-                      value={apptReason}
-                      onChange={(e) => setApptReason(e.target.value)}
-                      placeholder="VD: Trao đổi về tiến độ đồ án chuyên ngành..."
-                      className="min-h-[72px] text-sm"
-                    />
-                  </div>
-                  <Button
-                    type="submit"
-                    disabled={bookingBusy || !apptReason.trim()}
-                    className="w-full bg-[#0B3B68] hover:bg-[#092E52]"
-                  >
-                    {bookingBusy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-                    Lưu lịch hẹn
-                  </Button>
-                </form>
-              </Card>
+              ))}
             </div>
+          </Card>
 
-            {/* Cột phải: Danh sách lịch hẹn & Phê duyệt */}
-            <Card className="p-4 lg:col-span-7">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            {/* Form đặt lịch — nút và input cao >= 44px chuẩn cảm ứng */}
+            <Card className="border-[#E6E0D8] bg-white p-4 lg:col-span-5">
+              <div className="mb-3 flex items-center gap-2">
+                <CalendarPlus className="h-4 w-4 text-[#C85A32]" />
+                <h3 className="text-sm font-semibold text-[#221B1D]">
+                  {isStudent ? "Đăng ký lịch hẹn gặp giảng viên" : "Ghi nhận lịch hẹn mới"}
+                </h3>
+              </div>
+              <form onSubmit={handleBook} className="space-y-3">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <label className="mb-1 block text-xs font-medium text-[#352F2C]">
+                    Họ tên sinh viên
+                  </label>
+                  <Input
+                    value={isStudent ? activeUser.full_name : studentName}
+                    onChange={(e) => setStudentName(e.target.value)}
+                    disabled={isStudent}
+                    placeholder="Nguyễn Văn An"
+                    className="h-11 rounded-xl border-[#DCD6CE] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#352F2C]">
+                    Giảng viên tiếp nhận
+                  </label>
+                  <Input
+                    value={lecturerName}
+                    onChange={(e) => setLecturerName(e.target.value)}
+                    placeholder="Trần Văn Khoa"
+                    className="h-11 rounded-xl border-[#DCD6CE] text-sm"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#352F2C]">Ngày hẹn</label>
+                    <Input
+                      type="date"
+                      value={apptDate}
+                      onChange={(e) => setApptDate(e.target.value)}
+                      className="h-11 rounded-xl border-[#DCD6CE] text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#352F2C]">Giờ hẹn</label>
+                    <Input
+                      type="time"
+                      value={apptTime}
+                      onChange={(e) => setApptTime(e.target.value)}
+                      className="h-11 rounded-xl border-[#DCD6CE] text-sm"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#352F2C]">
+                    Nội dung trao đổi
+                  </label>
+                  <Textarea
+                    value={apptReason}
+                    onChange={(e) => setApptReason(e.target.value)}
+                    placeholder="VD: Trao đổi về tiến độ đồ án chuyên ngành..."
+                    className="min-h-[80px] rounded-xl border-[#DCD6CE] text-sm"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  disabled={bookingBusy || !apptReason.trim()}
+                  className="h-11 w-full rounded-xl bg-[#221B1D] text-white hover:bg-[#352C2F]"
+                >
+                  {bookingBusy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+                  {isStudent ? "Gửi yêu cầu đặt lịch" : "Lưu lịch hẹn"}
+                </Button>
+              </form>
+            </Card>
+
+            {/* Danh sách lịch hẹn dạng thẻ xếp gọn thích ứng đa thiết bị */}
+            <Card className="border-[#E6E0D8] bg-white p-4 lg:col-span-7">
+              <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#221B1D]">
                     {activeUser.role === "admin"
                       ? "Toàn bộ lịch hẹn của Khoa"
                       : isStudent
                       ? "Danh sách lịch hẹn của bạn"
                       : `Lịch hẹn của giảng viên ${activeUser.full_name}`}
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-[#6B6560]">
                     {isStudent
                       ? "Theo dõi trạng thái phê duyệt và lưu lịch đã duyệt vào Google Calendar."
                       : "Xem chi tiết và phê duyệt hoặc từ chối các yêu cầu đang chờ duyệt."}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5">
+
+                <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
                       { key: "ALL", label: "Tất cả" },
@@ -393,10 +387,10 @@ export default function ScheduleEmailPanel({
                       key={st.key}
                       type="button"
                       onClick={() => setStatusFilter(st.key)}
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                      className={`min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                         statusFilter === st.key
-                          ? "bg-[#0B3B68] text-white"
-                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                          ? "bg-[#221B1D] text-white"
+                          : "bg-[#F3EFE9] text-[#5E5853] hover:bg-[#E7E1D8]"
                       }`}
                     >
                       {st.label}
@@ -407,44 +401,46 @@ export default function ScheduleEmailPanel({
                     variant="outline"
                     onClick={() => loadSchedule(statusFilter)}
                     title="Tải lại"
-                    className="h-7 w-7"
+                    className="h-10 w-10 rounded-lg border-[#DCD6CE]"
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 ${loadingAppts ? "animate-spin" : ""}`} />
+                    <RefreshCw className={`h-4 w-4 ${loadingAppts ? "animate-spin" : ""}`} />
                   </Button>
                 </div>
               </div>
 
               <div className="space-y-3">
                 {appointments.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+                  <div className="rounded-xl border border-dashed border-[#DCD6CE] p-8 text-center text-xs text-[#7E7771]">
                     Hiện chưa có lịch hẹn nào theo bộ lọc này.
                   </div>
                 ) : (
                   appointments.map((appt) => (
                     <div
                       key={appt.id}
-                      className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs"
+                      className="rounded-xl border border-[#E6E0D8] bg-[#FAF8F5]/60 p-3.5"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-[#0B3B68]">#{appt.id}</span>
-                            <span className="text-sm font-semibold text-slate-900">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-semibold text-[#C85A32]">#{appt.id}</span>
+                            <span className="text-sm font-semibold text-[#221B1D]">
                               {appt.student_name}
                             </span>
                             {appt.student_id && (
-                              <span className="text-xs text-slate-500">({appt.student_id})</span>
+                              <span className="text-xs text-[#7E7771]">({appt.student_id})</span>
                             )}
                           </div>
-                          <p className="mt-1 text-xs text-slate-600">
+                          <p className="mt-1 text-xs text-[#4A443F]">
                             Giảng viên: <strong>{appt.lecturer_name}</strong> •{" "}
                             <strong>
                               {appt.date} lúc {appt.time_slot}
                             </strong>
                           </p>
-                          <p className="mt-1 text-xs text-slate-700">Lý do: {appt.reason}</p>
+                          <p className="mt-1 break-words text-xs text-[#221B1D]">
+                            Lý do: {appt.reason}
+                          </p>
                           {appt.lecturer_note && (
-                            <p className="mt-1 text-xs italic text-slate-500">
+                            <p className="mt-1 text-xs italic text-[#6B6560]">
                               Ghi chú: {appt.lecturer_note}
                             </p>
                           )}
@@ -453,21 +449,21 @@ export default function ScheduleEmailPanel({
                       </div>
 
                       {appt.status === "Approved" && (
-                        <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-2.5">
+                        <div className="mt-3 flex flex-wrap gap-2 border-t border-[#E6E0D8] pt-3">
                           <a
                             href={appt.google_calendar_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-800 hover:bg-sky-100"
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#DCD6CE] bg-white px-3 py-1.5 text-xs font-medium text-[#221B1D] hover:border-[#221B1D]"
                           >
-                            <ExternalLink className="h-3.5 w-3.5" />
+                            <ExternalLink className="h-3.5 w-3.5 text-[#C85A32]" />
                             Lưu vào Google Calendar
                           </a>
                           <a
                             href={getAuthorizedDownloadUrl(appt.ics_url)}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#DCD6CE] bg-white px-3 py-1.5 text-xs font-medium text-[#4A443F] hover:border-[#221B1D]"
                           >
                             <Download className="h-3.5 w-3.5" />
                             Tải tệp lịch (.ics)
@@ -476,31 +472,29 @@ export default function ScheduleEmailPanel({
                       )}
 
                       {!isStudent && appt.status === "Pending" && (
-                        <div className="mt-3 space-y-2 rounded-lg border border-amber-100 bg-amber-50/50 p-2.5">
+                        <div className="mt-3 space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
                           <Input
                             value={reviewNotes[appt.id] || ""}
                             onChange={(e) =>
                               setReviewNotes((prev) => ({ ...prev, [appt.id]: e.target.value }))
                             }
                             placeholder="Nhập ghi chú phản hồi (tùy chọn)..."
-                            className="bg-white text-xs"
+                            className="h-10 rounded-lg bg-white text-xs"
                           />
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap gap-2">
                             <Button
-                              size="sm"
                               onClick={() => handleReview(appt.id, "Approved")}
-                              className="bg-emerald-600 text-xs hover:bg-emerald-700"
+                              className="h-10 flex-1 bg-emerald-600 text-xs hover:bg-emerald-700 sm:flex-initial"
                             >
-                              <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+                              <CheckCircle2 className="mr-1.5 h-4 w-4" />
                               Phê duyệt
                             </Button>
                             <Button
-                              size="sm"
                               variant="destructive"
                               onClick={() => handleReview(appt.id, "Rejected")}
-                              className="text-xs"
+                              className="h-10 flex-1 text-xs sm:flex-initial"
                             >
-                              <XCircle className="mr-1 h-3.5 w-3.5" />
+                              <XCircle className="mr-1.5 h-4 w-4" />
                               Từ chối
                             </Button>
                           </div>
@@ -514,80 +508,86 @@ export default function ScheduleEmailPanel({
           </div>
         </TabsContent>
 
-        <TabsContent value="emails">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <Card className="p-4 lg:col-span-5">
-              <h3 className="mb-3 text-sm font-semibold text-slate-900">Soạn &amp; Gửi thư</h3>
-              <form onSubmit={handleSendMail} className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Người nhận</label>
-                  <Input
-                    type="email"
-                    value={mailTo}
-                    onChange={(e) => setMailTo(e.target.value)}
-                    placeholder="khoatv@ntu.edu.vn"
-                    className="text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Tiêu đề</label>
-                  <Input
-                    value={mailSubject}
-                    onChange={(e) => setMailSubject(e.target.value)}
-                    placeholder="Thông báo lịch họp chuyên môn"
-                    className="text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-700">Nội dung</label>
-                  <Textarea
-                    value={mailBody}
-                    onChange={(e) => setMailBody(e.target.value)}
-                    placeholder="Kính gửi thầy/cô..."
-                    className="min-h-[120px] text-sm"
-                  />
-                </div>
-                <Button
-                  type="submit"
-                  disabled={sendingMail || !mailSubject.trim() || !mailBody.trim()}
-                  className="w-full bg-[#0B3B68] hover:bg-[#092E52]"
-                >
-                  {sendingMail ? (
-                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="mr-1.5 h-4 w-4" />
-                  )}
-                  Gửi thư
-                </Button>
-              </form>
-            </Card>
-
-            <Card className="p-4 lg:col-span-7">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900">Hộp thư &amp; Nhật ký gửi thư</h3>
-                <Button size="sm" variant="outline" onClick={loadEmails} className="h-7 text-xs">
-                  <RefreshCw className="mr-1 h-3 w-3" /> Làm mới
-                </Button>
-              </div>
-              <div className="space-y-2.5">
-                {inbox.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-900">{item.subject}</span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-500">
-                      Từ: {item.from} {item.to ? `→ ${item.to}` : ""}
-                    </p>
-                    <p className="mt-1.5 text-slate-700">{item.snippet}</p>
+        {!isStudent && (
+          <TabsContent value="emails">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <Card className="border-[#E6E0D8] bg-white p-4 lg:col-span-5">
+                <h3 className="mb-3 text-sm font-semibold text-[#221B1D]">Soạn &amp; Gửi thư</h3>
+                <form onSubmit={handleSendMail} className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#352F2C]">Người nhận</label>
+                    <Input
+                      type="email"
+                      value={mailTo}
+                      onChange={(e) => setMailTo(e.target.value)}
+                      placeholder="khoatv@ntu.edu.vn"
+                      className="h-11 rounded-xl border-[#DCD6CE] text-sm"
+                    />
                   </div>
-                ))}
-              </div>
-            </Card>
-          </div>
-        </TabsContent>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#352F2C]">Tiêu đề</label>
+                    <Input
+                      value={mailSubject}
+                      onChange={(e) => setMailSubject(e.target.value)}
+                      placeholder="Thông báo lịch họp chuyên môn"
+                      className="h-11 rounded-xl border-[#DCD6CE] text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#352F2C]">Nội dung</label>
+                    <Textarea
+                      value={mailBody}
+                      onChange={(e) => setMailBody(e.target.value)}
+                      placeholder="Kính gửi thầy/cô..."
+                      className="min-h-[120px] rounded-xl border-[#DCD6CE] text-sm"
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    disabled={sendingMail || !mailSubject.trim() || !mailBody.trim()}
+                    className="h-11 w-full rounded-xl bg-[#221B1D] text-white hover:bg-[#352C2F]"
+                  >
+                    {sendingMail ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Send className="mr-1.5 h-4 w-4" />
+                    )}
+                    Gửi thư
+                  </Button>
+                </form>
+              </Card>
+
+              <Card className="border-[#E6E0D8] bg-white p-4 lg:col-span-7">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[#221B1D]">
+                    Hộp thư &amp; Nhật ký gửi thư
+                  </h3>
+                  <Button
+                    variant="outline"
+                    onClick={loadEmails}
+                    className="h-10 rounded-lg border-[#DCD6CE] px-3 text-xs"
+                  >
+                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Làm mới
+                  </Button>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-1">
+                  {inbox.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-[#E6E0D8] bg-[#FAF8F5] p-3 text-xs"
+                    >
+                      <p className="font-semibold text-[#221B1D]">{item.subject}</p>
+                      <p className="mt-0.5 break-all text-[11px] text-[#7E7771]">
+                        Từ: {item.from} {item.to ? `→ ${item.to}` : ""}
+                      </p>
+                      <p className="mt-1.5 break-words text-[#352F2C]">{item.snippet}</p>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </div>
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

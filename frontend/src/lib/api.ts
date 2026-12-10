@@ -132,17 +132,28 @@ export interface RagDocumentItem {
 
 export function getSavedToken(): string {
   if (typeof window === "undefined") return "";
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  return (
+    window.localStorage.getItem(TOKEN_STORAGE_KEY) ||
+    window.sessionStorage.getItem(TOKEN_STORAGE_KEY) ||
+    ""
+  );
 }
 
-export function saveToken(token: string): void {
+export function saveToken(token: string, remember = true): void {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  if (remember) {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+  }
 }
 
 export function clearToken(): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
