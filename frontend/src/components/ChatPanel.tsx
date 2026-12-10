@@ -4,7 +4,6 @@ import React, { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
-  Bot,
   CalendarClock,
   Download,
   FileText,
@@ -131,8 +130,12 @@ export default function ChatPanel({
       <div className="flex-1 space-y-4 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-5 sm:py-5">
         {messages.length === 0 ? (
           <div className="mx-auto flex max-w-2xl flex-col items-center justify-center py-6 text-center sm:py-10">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#221B1D] text-white">
-              <Bot className="h-6 w-6" />
+            <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#F3F8FE] p-2 ring-1 ring-sky-100">
+              <img
+                src="/logo.png"
+                alt="Thư ký ảo Khoa CNTT"
+                className="h-full w-full object-contain"
+              />
             </div>
             <h2 className="text-lg font-bold tracking-tight text-[#221B1D] sm:text-xl">
               Xin chào {activeUser.full_name}!
@@ -163,8 +166,12 @@ export default function ChatPanel({
                 className={`flex gap-2.5 sm:gap-3 ${isUser ? "justify-end" : "justify-start"}`}
               >
                 {!isUser && (
-                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#221B1D] text-white">
-                    <Bot className="h-4 w-4" />
+                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F3F8FE] p-1 ring-1 ring-sky-100">
+                    <img
+                      src="/logo.png"
+                      alt="Thư ký ảo"
+                      className="h-full w-full object-contain"
+                    />
                   </div>
                 )}
 
@@ -246,8 +253,12 @@ export default function ChatPanel({
 
         {isSending && (
           <div className="flex items-start gap-2.5 sm:gap-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#221B1D] text-white">
-              <Bot className="h-4 w-4" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F3F8FE] p-1 ring-1 ring-sky-100">
+              <img
+                src="/logo.png"
+                alt="Thư ký ảo"
+                className="h-full w-full object-contain"
+              />
             </div>
             <div className="flex items-center gap-2.5 rounded-2xl border border-[#E6DCD2] bg-[#FAF5EF] px-4 py-2.5 text-xs text-[#6B3723]">
               <Loader2 className="h-4 w-4 animate-spin text-[#C85A32]" />

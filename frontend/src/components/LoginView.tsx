@@ -46,12 +46,11 @@ export default function LoginView({ onAuthenticated }: LoginViewProps) {
       {/* Top bar tối giản */}
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between px-5 py-6 sm:px-8 sm:py-8">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#221B1D] shadow-2xs">
-            <span className="flex items-center gap-1">
-              <span className="h-3.5 w-1 rounded-full bg-[#C85A32]" />
-              <span className="h-3.5 w-1 rounded-full bg-[#C85A32]" />
-            </span>
-          </div>
+          <img
+            src="/logo.png"
+            alt="Logo Thư ký ảo Khoa CNTT"
+            className="h-10 w-10 object-contain"
+          />
           <span className="text-lg font-bold tracking-tight text-[#221B1D]">
             thư ký cntt
           </span>

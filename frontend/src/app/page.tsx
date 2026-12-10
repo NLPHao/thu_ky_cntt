@@ -214,12 +214,11 @@ export default function HomePage() {
       {/* Logo thương hiệu Khoa CNTT */}
       <div className="flex items-center justify-between border-b border-[#E6E0D8] px-4 py-4">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#221B1D]">
-            <span className="flex items-center gap-1">
-              <span className="h-3.5 w-1 rounded-full bg-[#C85A32]" />
-              <span className="h-3.5 w-1 rounded-full bg-[#C85A32]" />
-            </span>
-          </div>
+          <img
+            src="/logo.png"
+            alt="Logo Thư ký ảo Khoa CNTT"
+            className="h-10 w-10 shrink-0 object-contain"
+          />
           <div className="leading-tight">
             <p className="text-sm font-bold tracking-tight text-[#221B1D]">Thư ký ảo CNTT</p>
             <p className="text-[11px] text-[#7E7771]">Đại học Nha Trang</p>
