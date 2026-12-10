@@ -39,6 +39,7 @@ from app.db import (
     list_users,
     register_student_user,
     review_appointment,
+    set_chat_session_pinned,
     set_sync_state,
     sync_existing_rag_docs_from_disk,
 )
@@ -336,6 +337,28 @@ def get_chat_messages_endpoint(
     if current_user["role"] != "admin" and not any(s["thread_id"] == thread_id for s in my_sessions):
         raise HTTPException(status_code=403, detail="Bạn không có quyền xem phiên trò chuyện này.")
     return {"thread_id": thread_id, "items": get_chat_messages(thread_id=thread_id, limit=limit)}
+
+
+class PinSessionRequest(BaseModel):
+    is_pinned: bool | None = None
+
+
+@app.patch("/api/chat/sessions/{thread_id}/pin")
+def pin_chat_session_endpoint(
+    thread_id: str,
+    payload: PinSessionRequest | None = None,
+    current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> dict[str, Any]:
+    my_sessions = list_chat_sessions(user_id=current_user["id"], limit=200)
+    if current_user["role"] != "admin" and not any(s["thread_id"] == thread_id for s in my_sessions):
+        raise HTTPException(status_code=403, detail="Bạn không có quyền ghim phiên trò chuyện này.")
+    updated = set_chat_session_pinned(
+        thread_id=thread_id,
+        is_pinned=payload.is_pinned if payload else None,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiên trò chuyện.")
+    return {"item": updated}
 
 
 @app.delete("/api/chat/sessions/{thread_id}")

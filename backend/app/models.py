@@ -80,6 +80,7 @@ class ChatSession(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     role: Mapped[str] = mapped_column(Unicode(30), nullable=False, default="student")
     title: Mapped[str] = mapped_column(Unicode(200), nullable=False, default="Cuộc trò chuyện mới")
+    is_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     created_at: Mapped[str] = mapped_column(Unicode(32), nullable=False)
     updated_at: Mapped[str] = mapped_column(Unicode(32), nullable=False, index=True)
 

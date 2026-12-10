@@ -138,11 +138,8 @@ export default function ChatPanel({
               />
             </div>
             <h2 className="text-lg font-bold tracking-tight text-[#221B1D] sm:text-xl">
-              Xin chào {activeUser.full_name}!
+              Xin chào {activeUser.full_name}! Tôi có thể giúp gì cho bạn?
             </h2>
-            <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-[#6B6560] sm:text-sm">
-              Tôi hỗ trợ tra cứu thông báo, quy chế, biểu mẫu của Khoa CNTT kèm tải tệp tài liệu gốc, kiểm tra lịch tiếp sinh viên, đặt lịch hẹn giảng viên và hỗ trợ thông tin hộp thư.
-            </p>
 
             <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
               {suggestions.map((q) => (

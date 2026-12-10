@@ -240,6 +240,7 @@ def _ensure_compatible_columns(engine: Engine) -> None:
         ("appointments", "student_user_id", "INT NULL" if is_mssql else "INTEGER"),
         ("appointments", "lecturer_user_id", "INT NULL" if is_mssql else "INTEGER"),
         ("users", "password_hash", "NVARCHAR(255) NOT NULL DEFAULT N''" if is_mssql else "TEXT NOT NULL DEFAULT ''"),
+        ("chat_sessions", "is_pinned", "BIT NOT NULL DEFAULT 0" if is_mssql else "INTEGER NOT NULL DEFAULT 0"),
     ]
     with engine.begin() as conn:
         for table_name, col_name, col_type in migrations:
@@ -671,7 +672,11 @@ def append_chat_message(
 
 def list_chat_sessions(user_id: int | None = None, limit: int = 30) -> list[dict[str, Any]]:
     with get_session() as session:
-        stmt = select(ChatSession).order_by(ChatSession.updated_at.desc()).limit(limit)
+        stmt = (
+            select(ChatSession)
+            .order_by(ChatSession.is_pinned.desc(), ChatSession.updated_at.desc())
+            .limit(limit)
+        )
         if user_id is not None:
             stmt = stmt.where(ChatSession.user_id == user_id)
         sessions = session.scalars(stmt).all()
@@ -686,12 +691,28 @@ def list_chat_sessions(user_id: int | None = None, limit: int = 30) -> list[dict
                     "user_id": s.user_id,
                     "role": s.role,
                     "title": s.title,
+                    "is_pinned": bool(s.is_pinned),
                     "message_count": msg_count,
                     "created_at": s.created_at,
                     "updated_at": s.updated_at,
                 }
             )
     return result
+
+
+def set_chat_session_pinned(thread_id: str, is_pinned: bool | None = None) -> dict[str, Any] | None:
+    """Ghim hoặc bỏ ghim một phiên hội thoại trong SQL."""
+    with get_session() as session:
+        sess = session.get(ChatSession, thread_id)
+        if sess is None:
+            return None
+        sess.is_pinned = (not bool(sess.is_pinned)) if is_pinned is None else bool(is_pinned)
+        session.flush()
+        return {
+            "thread_id": sess.thread_id,
+            "is_pinned": bool(sess.is_pinned),
+            "title": sess.title,
+        }
 
 
 def get_chat_messages(thread_id: str, limit: int = 100) -> list[dict[str, Any]]:

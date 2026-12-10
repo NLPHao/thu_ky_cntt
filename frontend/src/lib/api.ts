@@ -44,6 +44,7 @@ export interface ChatSessionItem {
   user_id: number | null;
   role: string;
   title: string;
+  is_pinned: boolean;
   message_count: number;
   created_at: string;
   updated_at: string;
@@ -227,6 +228,16 @@ export const fetchChatSessions = () =>
 export const fetchChatMessages = (threadId: string) =>
   apiFetch<{ thread_id: string; items: ChatMessageItem[] }>(
     `/api/chat/sessions/${encodeURIComponent(threadId)}/messages`
+  );
+
+export const togglePinChatSession = (threadId: string, isPinned?: boolean) =>
+  apiFetch<{ item: { thread_id: string; is_pinned: boolean; title: string } }>(
+    `/api/chat/sessions/${encodeURIComponent(threadId)}/pin`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(isPinned === undefined ? {} : { is_pinned: isPinned }),
+    }
   );
 
 export const deleteChatSession = (threadId: string) =>

@@ -81,6 +81,7 @@ BEGIN
         user_id     INT NULL,
         role        NVARCHAR(30)  NOT NULL DEFAULT N'student',
         title       NVARCHAR(200) NOT NULL DEFAULT N'Cuộc trò chuyện mới',
+        is_pinned   BIT           NOT NULL DEFAULT 0,
         created_at  NVARCHAR(32)  NOT NULL,
         updated_at  NVARCHAR(32)  NOT NULL,
         CONSTRAINT FK_chat_sessions_users FOREIGN KEY (user_id) REFERENCES dbo.users(id)

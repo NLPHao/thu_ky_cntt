@@ -9,6 +9,8 @@ import {
   Menu,
   MessageSquare,
   MessageSquarePlus,
+  Pin,
+  PinOff,
   ShieldCheck,
   Trash2,
   UserCheck,
@@ -34,6 +36,7 @@ import {
   fetchHealth,
   fetchMe,
   getSavedToken,
+  togglePinChatSession,
 } from "@/lib/api";
 
 type ActiveTab = "chat" | "schedule" | "knowledge";
@@ -152,6 +155,16 @@ export default function HomePage() {
     try {
       const res = await fetchChatMessages(threadId);
       setMessages(res.items);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleTogglePinSession = async (e: React.MouseEvent, session: ChatSessionItem) => {
+    e.stopPropagation();
+    try {
+      await togglePinChatSession(session.thread_id, !session.is_pinned);
+      await loadSessions();
     } catch {
       // ignore
     }
@@ -312,35 +325,86 @@ export default function HomePage() {
               Chưa có cuộc trò chuyện nào.
             </p>
           ) : (
-            sessions.map((s) => {
-              const isSelected = safeTab === "chat" && s.thread_id === currentThreadId;
-              return (
-                <div
-                  key={s.thread_id}
-                  onClick={() => handleSelectSession(s.thread_id)}
-                  className={`group flex min-h-[44px] cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition ${
-                    isSelected
-                      ? "bg-white text-[#221B1D] ring-1 ring-[#DCD6CE]"
-                      : "text-[#5E5853] hover:bg-[#EFEAE2]/80"
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium">{s.title}</p>
-                    <p className="text-[10px] text-[#8A837C]">
-                      {s.message_count} tin nhắn • {s.updated_at.slice(5, 16)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => handleDeleteSession(e, s.thread_id)}
-                    title="Xóa hội thoại"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#9A938C] transition hover:bg-red-50 hover:text-red-600 lg:opacity-0 lg:group-hover:opacity-100"
+            (() => {
+              const pinnedList = sessions.filter((s) => s.is_pinned);
+              const recentList = sessions.filter((s) => !s.is_pinned);
+
+              const renderSessionRow = (s: ChatSessionItem) => {
+                const isSelected = safeTab === "chat" && s.thread_id === currentThreadId;
+                return (
+                  <div
+                    key={s.thread_id}
+                    onClick={() => handleSelectSession(s.thread_id)}
+                    className={`group flex min-h-[44px] cursor-pointer items-center justify-between gap-1.5 rounded-xl px-3 py-2 text-left transition ${
+                      isSelected
+                        ? "bg-white text-[#221B1D] ring-1 ring-[#DCD6CE]"
+                        : "text-[#5E5853] hover:bg-[#EFEAE2]/80"
+                    }`}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        {s.is_pinned && (
+                          <Pin className="h-3 w-3 shrink-0 fill-[#C85A32] text-[#C85A32]" />
+                        )}
+                        <p className="truncate text-xs font-medium">{s.title}</p>
+                      </div>
+                      <p className="text-[10px] text-[#8A837C]">
+                        {s.message_count} tin nhắn • {s.updated_at.slice(5, 16)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={(e) => handleTogglePinSession(e, s)}
+                        title={s.is_pinned ? "Bỏ ghim hội thoại" : "Ghim hội thoại lên đầu"}
+                        className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${
+                          s.is_pinned
+                            ? "text-[#C85A32] hover:bg-[#FAF5EF]"
+                            : "text-[#9A938C] hover:bg-[#EFEAE2] hover:text-[#221B1D] lg:opacity-0 lg:group-hover:opacity-100"
+                        }`}
+                      >
+                        {s.is_pinned ? (
+                          <PinOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Pin className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteSession(e, s.thread_id)}
+                        title="Xóa hội thoại"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#9A938C] transition hover:bg-red-50 hover:text-red-600 lg:opacity-0 lg:group-hover:opacity-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              };
+
+              return (
+                <>
+                  {pinnedList.length > 0 && (
+                    <div className="mb-2 space-y-1">
+                      <p className="px-1.5 pt-0.5 text-[10px] font-semibold tracking-wider text-[#C85A32] uppercase">
+                        Đã ghim ({pinnedList.length})
+                      </p>
+                      {pinnedList.map(renderSessionRow)}
+                    </div>
+                  )}
+                  {recentList.length > 0 && (
+                    <div className="space-y-1">
+                      {pinnedList.length > 0 && (
+                        <p className="px-1.5 pt-1 text-[10px] font-semibold tracking-wider text-[#8A837C] uppercase">
+                          Gần đây
+                        </p>
+                      )}
+                      {recentList.map(renderSessionRow)}
+                    </div>
+                  )}
+                </>
               );
-            })
+            })()
           )}
         </div>
       </div>
