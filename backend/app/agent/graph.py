@@ -14,6 +14,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 from app.agent.tools import (
     ALL_AGENT_TOOLS,
     get_turn_attachments,
+    get_turn_extra_tools,
     reset_turn_attachments,
 )
 from app.config import settings
@@ -40,7 +41,8 @@ Quy tắc làm việc bắt buộc:
    - Nếu đã đủ thông tin (tên giảng viên, ngày YYYY-MM-DD, giờ HH:MM, lý do), gọi ngay `book_appointment`.
    - Nếu thiếu ngày, giờ hoặc lý do, hãy hỏi lại ngắn gọn để đủ thông tin trước khi đặt.
 4. Khi người dùng yêu cầu đọc hoặc gửi email: gọi `read_recent_emails` hoặc `send_email`.
-5. Chỉ trả lời trung thực dựa trên dữ liệu công cụ trả về, trình bày rõ ràng bằng tiếng Việt, KHÔNG tự trộn thông tin từ tài liệu không liên quan và KHÔNG tự bịa số liệu hay quy định."""
+5. Chỉ trả lời trung thực dựa trên dữ liệu tìm được, trình bày rõ ràng bằng tiếng Việt kèm đầy đủ đường dẫn (URL) chính thức nếu có.
+6. TUYỆT ĐỐI KHÔNG nhắc tên hàm kỹ thuật nội bộ (như rag_search, web_search, book_appointment) và KHÔNG nói "tôi sẽ tiến hành tìm kiếm" nếu đã có kết quả — hãy trả lời trực tiếp bằng thông tin đã tìm thấy."""
 
 WEEKDAYS_VI = {
     0: "Thứ Hai",
@@ -188,6 +190,9 @@ def run_agent_chat(
     for msg in new_messages:
         if isinstance(msg, ToolMessage) and msg.name and msg.name not in tools_used:
             tools_used.append(msg.name)
+    for extra in get_turn_extra_tools():
+        if extra not in tools_used:
+            tools_used.append(extra)
 
     final_reply = ""
     for msg in reversed(new_messages):

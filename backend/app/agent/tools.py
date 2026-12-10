@@ -32,9 +32,12 @@ from app.rag.vectorstore import search_documents_with_scores
 
 logger = logging.getLogger(__name__)
 
-# Lưu danh sách file nguồn mà rag_search tìm thấy trong lượt chat hiện tại (dùng list dùng chung qua các worker thread)
+# Lưu danh sách file nguồn và các công cụ bổ sung chạy ngầm trong lượt chat hiện tại
 _turn_attachments_var: contextvars.ContextVar[list[dict[str, str]]] = contextvars.ContextVar(
     "turn_attachments", default=[]
+)
+_turn_extra_tools_var: contextvars.ContextVar[list[str]] = contextvars.ContextVar(
+    "turn_extra_tools", default=[]
 )
 
 ATTACHMENT_MAX_SCORE_GAP = 0.06
@@ -42,10 +45,41 @@ ATTACHMENT_MAX_SCORE_GAP = 0.06
 
 def reset_turn_attachments() -> None:
     _turn_attachments_var.set([])
+    _turn_extra_tools_var.set([])
 
 
 def get_turn_attachments() -> list[dict[str, str]]:
     return list(_turn_attachments_var.get())
+
+
+def get_turn_extra_tools() -> list[str]:
+    return list(_turn_extra_tools_var.get())
+
+
+def _record_extra_tool(tool_name: str) -> None:
+    current = _turn_extra_tools_var.get()
+    if tool_name not in current:
+        current.append(tool_name)
+
+
+def _register_external_attachment(url: str, title: str = "") -> None:
+    """Ghi nhận file PDF/DOCX trực tiếp từ trang chính thức ntu.edu.vn để hiện thẻ tải ngay trong khung chat."""
+    if not url.lower().startswith(("http://", "https://")):
+        return
+    clean_url = url.split("?")[0].split("#")[0]
+    if not clean_url.lower().endswith((".pdf", ".docx", ".doc")):
+        return
+    filename = Path(clean_url).name or title or "tai_lieu_ntu.pdf"
+    current = _turn_attachments_var.get()
+    if any(item["download_url"] == url or item["filename"] == filename for item in current):
+        return
+    current.append(
+        {
+            "filename": filename,
+            "download_url": url,
+            "size_kb": "Cổng NTU",
+        }
+    )
 
 
 def find_downloadable_file(filename: str) -> Path | None:
@@ -80,12 +114,53 @@ def _register_attachment(filename: str) -> None:
         )
 
 
+def _perform_ntu_web_search(query: str) -> str:
+    """Thực thi tìm kiếm thật trên cổng chính thức ntu.edu.vn (ưu tiên Bing/Google/Yahoo trả link https thật)."""
+    try:
+        from ddgs import DDGS
+
+        scoped_query = f"{query} site:ntu.edu.vn"
+        results: list[dict[str, Any]] = []
+        for backend_name in ("bing", "google", "yahoo"):
+            try:
+                with DDGS() as ddgs:
+                    candidates = list(ddgs.text(scoped_query, max_results=5, backend=backend_name))
+                valid = [
+                    item
+                    for item in candidates
+                    if str(item.get("href", "")).startswith(("http://", "https://"))
+                ]
+                if valid:
+                    results = valid
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Web search không khả dụng (có thể đang offline): %s", exc)
+        return (
+            "Hiện tại không thể tìm kiếm trực tuyến (có thể máy đang mất kết nối Internet). "
+            "Hệ thống chỉ có thể trả lời từ kho tài liệu cục bộ đã nạp sẵn."
+        )
+
+    if not results:
+        return f"Không tìm thấy kết quả công khai trên ntu.edu.vn cho từ khóa: '{query}'."
+
+    lines: list[str] = []
+    for idx, item in enumerate(results, start=1):
+        title = str(item.get("title") or "Tài liệu ĐH Nha Trang").strip()
+        href = str(item.get("href") or "").strip()
+        body = str(item.get("body") or "").strip()
+        _register_external_attachment(href, title=title)
+        lines.append(f"{idx}. {title}\n   Đường dẫn chính thức: {href}\n   Tóm tắt: {body}")
+    return "\n\n".join(lines)
+
+
 @tool
 def rag_search(query: str) -> str:
     """
     Tra cứu quy chế, sổ tay sinh viên, chương trình đào tạo, biểu mẫu, thông báo và công văn
-    của Khoa Công nghệ Thông tin - Trường Đại học Nha Trang từ kho dữ liệu cục bộ (ChromaDB).
-    Luôn gọi công cụ này đầu tiên khi người dùng hỏi thông tin về Khoa hoặc Trường.
+    của Khoa Công nghệ Thông tin - Trường Đại học Nha Trang từ kho dữ liệu cục bộ.
+    Nếu kho cục bộ chưa có, tự động mở rộng tìm kiếm trực tuyến trên cổng chính thức ntu.edu.vn.
     """
     try:
         scored_docs = search_documents_with_scores(
@@ -100,7 +175,14 @@ def rag_search(query: str) -> str:
         return f"Không thể truy vấn kho tài liệu cục bộ: {exc}"
 
     if not scored_docs:
-        return "Kho tài liệu cục bộ chưa có thông tin liên quan đến câu hỏi này."
+        # Tự động tìm tiếp trên cổng chính thức ntu.edu.vn ngay trong 1 bước (tránh model 3B dừng giữa chừng)
+        _record_extra_tool("web_search")
+        web_res = _perform_ntu_web_search(query)
+        return (
+            "Kho tài liệu lưu sẵn tại Khoa chưa có văn bản này. "
+            "Hệ thống đã tự động tìm trực tuyến trên cổng chính thức Đại học Nha Trang (ntu.edu.vn) "
+            f"và thu được các kết quả thật sau:\n\n{web_res}"
+        )
 
     best_score = scored_docs[0][1]
     blocks: list[str] = []
@@ -116,32 +198,10 @@ def rag_search(query: str) -> str:
 @tool
 def web_search(query: str) -> str:
     """
-    Tìm kiếm tin tức hoặc thông báo mới trên website chính thức của Trường Đại học Nha Trang
-    (ntu.edu.vn và khoacntt.ntu.edu.vn) khi kho tài liệu cục bộ chưa có thông tin.
+    Tìm kiếm tin tức hoặc tài liệu mới trực tiếp trên website chính thức của Trường Đại học Nha Trang
+    (ntu.edu.vn và khoacntt.ntu.edu.vn).
     """
-    try:
-        from ddgs import DDGS
-
-        scoped_query = f"{query} site:ntu.edu.vn"
-        with DDGS() as ddgs:
-            results = list(ddgs.text(scoped_query, max_results=5))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Web search không khả dụng (có thể đang offline): %s", exc)
-        return (
-            "Hiện tại không thể tìm kiếm trực tuyến (có thể máy đang mất kết nối Internet). "
-            "Hệ thống chỉ có thể trả lời từ kho tài liệu cục bộ đã nạp sẵn."
-        )
-
-    if not results:
-        return f"Không tìm thấy kết quả mới trên ntu.edu.vn cho từ khóa: '{query}'."
-
-    lines: list[str] = []
-    for idx, item in enumerate(results, start=1):
-        title = item.get("title", "Không có tiêu đề")
-        href = item.get("href", "")
-        body = item.get("body", "")
-        lines.append(f"{idx}. {title}\n   URL: {href}\n   Tóm tắt: {body}")
-    return "\n\n".join(lines)
+    return _perform_ntu_web_search(query)
 
 
 @tool

@@ -224,7 +224,9 @@ export default function ChatPanel({
                         >
                           <FileText className="h-3.5 w-3.5 shrink-0 text-[#C85A32]" />
                           <span className="truncate">{att.filename}</span>
-                          <span className="shrink-0 text-[11px] text-[#7E7771]">({att.size_kb} KB)</span>
+                          <span className="shrink-0 text-[11px] text-[#7E7771]">
+                            ({/^\d/.test(att.size_kb) ? `${att.size_kb} KB` : att.size_kb})
+                          </span>
                           <Download className="h-3.5 w-3.5 shrink-0" />
                         </a>
                       ))}
