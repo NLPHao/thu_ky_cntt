@@ -67,6 +67,13 @@ export interface ChatResponse {
   attachments: AttachmentItem[];
 }
 
+export interface LecturerItem {
+  id: number;
+  full_name: string;
+  email: string;
+  department: string;
+}
+
 export interface OfficeHourItem {
   id: number;
   lecturer_id: number | null;
@@ -244,6 +251,9 @@ export const deleteChatSession = (threadId: string) =>
   apiFetch<{ deleted: boolean }>(`/api/chat/sessions/${encodeURIComponent(threadId)}`, {
     method: "DELETE",
   });
+
+export const fetchLecturers = () =>
+  apiFetch<{ items: LecturerItem[] }>("/api/lecturers");
 
 export const fetchOfficeHours = () =>
   apiFetch<{ items: OfficeHourItem[] }>("/api/office-hours");

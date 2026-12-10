@@ -392,6 +392,25 @@ def download_file_endpoint(
 
 
 # === TAB 2: Lịch hẹn (student xem/đặt của mình; lecturer xem/duyệt của mình; admin toàn quyền) & Hộp thư (lecturer | admin) ===
+@app.get("/api/lecturers")
+def get_lecturers_endpoint(
+    _: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> dict[str, Any]:
+    """Lấy danh sách giảng viên Khoa CNTT để hiển thị trong danh sách chọn đặt lịch hẹn."""
+    lecturers = list_users(role="lecturer")
+    return {
+        "items": [
+            {
+                "id": u["id"],
+                "full_name": u["full_name"],
+                "email": u["email"],
+                "department": u["department"],
+            }
+            for u in lecturers
+        ]
+    }
+
+
 @app.get("/api/office-hours")
 def get_office_hours_endpoint(
     lecturer_name: str | None = None,

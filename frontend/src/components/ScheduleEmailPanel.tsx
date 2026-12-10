@@ -5,6 +5,7 @@ import {
   Calendar,
   CalendarPlus,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Download,
   ExternalLink,
@@ -25,11 +26,13 @@ import {
   AppointmentItem,
   EmailInboxItem,
   EmailLogItem,
+  LecturerItem,
   OfficeHourItem,
   UserAccount,
   createAppointment,
   fetchAppointments,
   fetchEmails,
+  fetchLecturers,
   fetchOfficeHours,
   getAuthorizedDownloadUrl,
   reviewAppointment,
@@ -47,6 +50,7 @@ export default function ScheduleEmailPanel({
 }: ScheduleEmailPanelProps) {
   const isStudent = activeUser.role === "student";
 
+  const [lecturers, setLecturers] = useState<LecturerItem[]>([]);
   const [officeHours, setOfficeHours] = useState<OfficeHourItem[]>([]);
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -76,12 +80,19 @@ export default function ScheduleEmailPanel({
   const loadSchedule = async (filter = statusFilter) => {
     setLoadingAppts(true);
     try {
-      const [ohRes, apRes] = await Promise.all([
+      const [lecRes, ohRes, apRes] = await Promise.all([
+        fetchLecturers(),
         fetchOfficeHours(),
         fetchAppointments(filter),
       ]);
+      setLecturers(lecRes.items);
       setOfficeHours(ohRes.items);
       setAppointments(apRes.items);
+      if (lecRes.items.length > 0 && !lecRes.items.some((l) => l.full_name === lecturerName)) {
+        setLecturerName(
+          activeUser.role === "lecturer" ? activeUser.full_name : lecRes.items[0].full_name
+        );
+      }
     } catch (err) {
       setFeedback({
         type: "err",
@@ -304,15 +315,45 @@ export default function ScheduleEmailPanel({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[#352F2C]">
+                  <label
+                    htmlFor="lecturer-select"
+                    className="mb-1 block text-xs font-medium text-[#352F2C]"
+                  >
                     Giảng viên tiếp nhận
                   </label>
-                  <Input
-                    value={lecturerName}
-                    onChange={(e) => setLecturerName(e.target.value)}
-                    placeholder="Trần Văn Khoa"
-                    className="h-11 rounded-xl border-[#DCD6CE] text-sm"
-                  />
+                  <div className="relative">
+                    <select
+                      id="lecturer-select"
+                      value={lecturerName}
+                      onChange={(e) => setLecturerName(e.target.value)}
+                      className="h-11 w-full appearance-none rounded-xl border border-[#DCD6CE] bg-white pl-3.5 pr-10 text-sm text-[#221B1D] transition focus:border-[#221B1D] focus:outline-none focus:ring-2 focus:ring-[#221B1D]/10"
+                    >
+                      {lecturers.length > 0 ? (
+                        lecturers.map((lec) => (
+                          <option key={lec.id} value={lec.full_name}>
+                            {lec.full_name} — {lec.department}
+                          </option>
+                        ))
+                      ) : (
+                        <option value={lecturerName}>{lecturerName}</option>
+                      )}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7E7771]" />
+                  </div>
+                  {(() => {
+                    const matchedSlots = officeHours.filter(
+                      (s) => s.lecturer_name.toLowerCase() === lecturerName.toLowerCase()
+                    );
+                    if (matchedSlots.length === 0) return null;
+                    return (
+                      <p className="mt-1.5 text-[11px] text-[#6B6560]">
+                        Giờ tự động duyệt:{" "}
+                        {matchedSlots
+                          .map((s) => `${s.day_name} (${s.start_time}–${s.end_time})`)
+                          .join(", ")}
+                      </p>
+                    );
+                  })()}
                 </div>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
