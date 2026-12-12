@@ -222,6 +222,40 @@ export const registerStudentApi = (payload: {
 
 export const fetchMe = () => apiFetch<{ user: UserAccount }>("/api/auth/me");
 
+export const forgotPasswordApi = (email: string) =>
+  apiFetch<{
+    sent: boolean;
+    email: string;
+    delivery_status: string;
+    expires_in_minutes: number;
+    message: string;
+  }>("/api/auth/forgot-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+
+export const resetPasswordApi = (payload: {
+  email: string;
+  code: string;
+  new_password: string;
+}) =>
+  apiFetch<{ reset: boolean; email: string; message: string }>("/api/auth/reset-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+export const changePasswordApi = (payload: {
+  current_password: string;
+  new_password: string;
+}) =>
+  apiFetch<{ changed: boolean; message: string }>("/api/auth/change-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
 export const sendChat = (payload: { message: string; thread_id: string }) =>
   apiFetch<ChatResponse>("/api/chat", {
     method: "POST",

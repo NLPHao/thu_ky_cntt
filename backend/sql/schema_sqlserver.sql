@@ -152,6 +152,24 @@ BEGIN
 END
 GO
 
+-- 9. Bảng mã xác nhận đặt lại mật khẩu qua Email (OTP hiệu lực 10 phút)
+IF OBJECT_ID(N'dbo.password_reset_codes', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.password_reset_codes (
+        id          INT IDENTITY(1,1) PRIMARY KEY,
+        user_id     INT           NOT NULL,
+        email       NVARCHAR(150) NOT NULL,
+        code_hash   NVARCHAR(128) NOT NULL,
+        expires_at  NVARCHAR(32)  NOT NULL,
+        used        BIT           NOT NULL DEFAULT 0,
+        attempts    INT           NOT NULL DEFAULT 0,
+        created_at  NVARCHAR(32)  NOT NULL,
+        CONSTRAINT FK_password_reset_user FOREIGN KEY (user_id) REFERENCES dbo.users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IX_password_reset_email ON dbo.password_reset_codes(email);
+END
+GO
+
 -- ==============================================================================
 -- NẠP DỮ LIỆU MẪU BAN ĐẦU (Mật khẩu băm sẽ được tự khởi tạo khi chạy Backend: ntu123456)
 -- Quy ước email:

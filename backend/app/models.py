@@ -152,3 +152,22 @@ class SyncState(Base):
     key: Mapped[str] = mapped_column(Unicode(80), primary_key=True)
     value: Mapped[str] = mapped_column(UnicodeText, nullable=False)
     updated_at: Mapped[str] = mapped_column(Unicode(32), nullable=False)
+
+
+class PasswordResetCode(Base):
+    """Lưu mã xác nhận 6 chữ số (OTP) đặt lại mật khẩu gửi qua email (hiệu lực 10 phút)."""
+
+    __tablename__ = "password_reset_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    email: Mapped[str] = mapped_column(Unicode(150), nullable=False, index=True)
+    code_hash: Mapped[str] = mapped_column(Unicode(128), nullable=False)
+    expires_at: Mapped[str] = mapped_column(Unicode(32), nullable=False)
+    used: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[str] = mapped_column(Unicode(32), nullable=False)

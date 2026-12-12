@@ -106,3 +106,22 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
         return payload
     except Exception:  # noqa: BLE001
         return None
+
+
+def generate_otp_code() -> str:
+    """Sinh mã xác nhận 6 chữ số ngẫu nhiên an toàn bằng secrets."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_otp_code(email: str, code: str) -> str:
+    """Băm mã OTP kèm địa chỉ email bằng HMAC-SHA256 để lưu an toàn trong SQL."""
+    msg = f"{email.strip().lower()}:{code.strip()}".encode("utf-8")
+    return hmac.new(_TOKEN_SECRET, msg, hashlib.sha256).hexdigest()
+
+
+def verify_otp_code(email: str, code: str, expected_hash: str) -> bool:
+    """Kiểm tra mã OTP người dùng nhập khớp với mã băm đã lưu."""
+    if not code or not expected_hash:
+        return False
+    candidate = hash_otp_code(email, code)
+    return hmac.compare_digest(candidate, expected_hash)

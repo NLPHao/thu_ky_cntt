@@ -21,7 +21,9 @@ from app.config import settings
 from app.db import (
     authenticate_user,
     build_ics_content,
+    change_user_password,
     create_appointment,
+    create_password_reset_code,
     delete_chat_session,
     delete_rag_document,
     get_appointment_by_id,
@@ -42,6 +44,7 @@ from app.db import (
     set_chat_session_pinned,
     set_sync_state,
     sync_existing_rag_docs_from_disk,
+    verify_and_reset_password,
 )
 from app.rag.crawler import crawl_khoa_cntt_notices_async
 from app.rag.ingest import SUPPORTED_EXTENSIONS, ingest_file
@@ -200,6 +203,21 @@ class RegisterStudentRequest(BaseModel):
     student_id: str = ""
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=5)
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=5)
+    code: str = Field(..., min_length=6, max_length=10)
+    new_password: str = Field(..., min_length=6)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=6)
+
+
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1)
     thread_id: str = Field(default="default-session")
@@ -281,6 +299,87 @@ def register_student_endpoint(
 @app.get("/api/auth/me")
 def me_endpoint(current_user: dict[str, Any] = Depends(_extract_bearer_user)) -> dict[str, Any]:
     return {"user": current_user}
+
+
+@app.post("/api/auth/forgot-password")
+def forgot_password_endpoint(payload: ForgotPasswordRequest) -> dict[str, Any]:
+    """Gửi mã xác nhận 6 chữ số về email trường để người dùng đặt lại mật khẩu."""
+    try:
+        user, code, expires_at = create_password_reset_code(payload.email, ttl_minutes=10)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    subject = "[Khoa CNTT - ĐH Nha Trang] Mã xác nhận đặt lại mật khẩu"
+    body = (
+        f"Xin chào {user['full_name']},\n\n"
+        f"Hệ thống Thư ký ảo Khoa Công nghệ Thông tin (Trường Đại học Nha Trang) vừa nhận được yêu cầu đặt lại mật khẩu cho tài khoản {user['email']}.\n\n"
+        f"Mã xác nhận của bạn là: {code}\n"
+        f"Mã có hiệu lực trong vòng 10 phút (đến {expires_at.replace('T', ' ')}).\n\n"
+        f"Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email này để đảm bảo an toàn tài khoản.\n\n"
+        f"Trân trọng,\n"
+        f"Văn phòng Khoa Công nghệ Thông tin — Trường Đại học Nha Trang"
+    )
+    try:
+        email_record = send_smtp_email(recipient=user["email"], subject=subject, body=body)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Lỗi gửi email mã xác nhận đặt lại mật khẩu")
+        raise HTTPException(
+            status_code=502,
+            detail="Không thể gửi email mã xác nhận lúc này. Vui lòng kiểm tra kết nối mạng và thử lại.",
+        ) from exc
+
+    delivery_status = email_record.get("status", "sent")
+    return {
+        "sent": True,
+        "email": user["email"],
+        "delivery_status": delivery_status,
+        "expires_in_minutes": 10,
+        "message": (
+            f"Đã gửi mã xác nhận 6 chữ số đến {user['email']}. Vui lòng kiểm tra hộp thư (kể cả thư mục Spam) trong vòng 10 phút."
+            if delivery_status == "sent"
+            else f"Đã tạo mã xác nhận 6 chữ số cho {user['email']} ở chế độ cục bộ (hiệu lực 10 phút)."
+        ),
+    }
+
+
+@app.post("/api/auth/reset-password")
+def reset_password_endpoint(payload: ResetPasswordRequest) -> dict[str, Any]:
+    """Xác minh mã 6 chữ số đã gửi qua email và cập nhật mật khẩu mới."""
+    try:
+        user = verify_and_reset_password(
+            email=payload.email,
+            code=payload.code,
+            new_password=payload.new_password,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        "reset": True,
+        "email": user["email"],
+        "message": "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới ngay bây giờ.",
+    }
+
+
+@app.post("/api/auth/change-password")
+def change_password_endpoint(
+    payload: ChangePasswordRequest,
+    current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> dict[str, Any]:
+    """Đổi mật khẩu trực tiếp cho tài khoản đang đăng nhập."""
+    try:
+        change_user_password(
+            user_id=current_user["id"],
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return {
+        "changed": True,
+        "message": "Đổi mật khẩu thành công.",
+    }
 
 
 @app.get("/api/users")

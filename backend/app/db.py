@@ -27,11 +27,19 @@ from app.models import (
     ChatSession,
     EmailLog,
     OfficeHour,
+    PasswordResetCode,
     RagDocument,
     SyncState,
     User,
 )
-from app.security import hash_password, validate_ntu_email_and_infer_role, verify_password
+from app.security import (
+    generate_otp_code,
+    hash_otp_code,
+    hash_password,
+    validate_ntu_email_and_infer_role,
+    verify_otp_code,
+    verify_password,
+)
 
 DAY_NAMES_VI = {
     0: "Thứ 2",
@@ -427,6 +435,128 @@ def register_student_user(
         session.add(user)
         session.flush()
         return _user_to_dict(user)
+
+
+def create_password_reset_code(email: str, ttl_minutes: int = 10) -> tuple[dict[str, Any], str, str]:
+    """Tạo mã xác nhận 6 chữ số (OTP) đặt lại mật khẩu cho tài khoản email trường NTU."""
+    is_valid, _, err = validate_ntu_email_and_infer_role(email)
+    if not is_valid:
+        raise ValueError(err)
+
+    norm_email = email.strip().lower()
+    with get_session() as session:
+        user = session.scalar(select(User).where(func.lower(User.email) == norm_email))
+        if user is None:
+            raise ValueError("Không tìm thấy tài khoản với địa chỉ email này trong hệ thống Khoa CNTT.")
+
+        # Vô hiệu hóa các mã cũ chưa sử dụng của cùng tài khoản
+        old_codes = session.scalars(
+            select(PasswordResetCode).where(
+                PasswordResetCode.user_id == user.id,
+                PasswordResetCode.used == False,  # noqa: E712
+            )
+        ).all()
+        for item in old_codes:
+            item.used = True
+
+        code = generate_otp_code()
+        now_dt = datetime.now()
+        expires_at = (now_dt + timedelta(minutes=ttl_minutes)).isoformat(timespec="seconds")
+        record = PasswordResetCode(
+            user_id=user.id,
+            email=norm_email,
+            code_hash=hash_otp_code(norm_email, code),
+            expires_at=expires_at,
+            used=False,
+            attempts=0,
+            created_at=now_dt.isoformat(timespec="seconds"),
+        )
+        session.add(record)
+        session.flush()
+        return _user_to_dict(user), code, expires_at
+
+
+def verify_and_reset_password(email: str, code: str, new_password: str) -> dict[str, Any]:
+    """Kiểm tra mã OTP 6 chữ số và cập nhật mật khẩu mới vào SQL."""
+    is_valid, _, err = validate_ntu_email_and_infer_role(email)
+    if not is_valid:
+        raise ValueError(err)
+
+    clean_code = re.sub(r"\s+", "", code or "")
+    if len(clean_code) != 6 or not clean_code.isdigit():
+        raise ValueError("Mã xác nhận phải gồm đúng 6 chữ số.")
+
+    if len(new_password.strip()) < 6:
+        raise ValueError("Mật khẩu mới phải có ít nhất 6 ký tự.")
+
+    norm_email = email.strip().lower()
+    with get_session() as session:
+        user = session.scalar(select(User).where(func.lower(User.email) == norm_email))
+        if user is None:
+            raise ValueError("Không tìm thấy tài khoản với địa chỉ email này.")
+
+        record = session.scalar(
+            select(PasswordResetCode)
+            .where(
+                PasswordResetCode.user_id == user.id,
+                PasswordResetCode.used == False,  # noqa: E712
+            )
+            .order_by(PasswordResetCode.id.desc())
+            .limit(1)
+        )
+        if record is None:
+            raise ValueError("Chưa có mã xác nhận hợp lệ. Vui lòng yêu cầu gửi mã mới.")
+
+        try:
+            exp_dt = datetime.fromisoformat(record.expires_at)
+        except ValueError:
+            exp_dt = datetime.min
+
+        if datetime.now() > exp_dt:
+            record.used = True
+            session.flush()
+            raise ValueError("Mã xác nhận đã hết hạn (quá 10 phút). Vui lòng yêu cầu gửi lại mã mới.")
+
+        if record.attempts >= 5:
+            record.used = True
+            session.flush()
+            raise ValueError("Bạn đã nhập sai mã quá 5 lần. Vui lòng yêu cầu gửi lại mã mới.")
+
+        if not verify_otp_code(norm_email, clean_code, record.code_hash):
+            record.attempts += 1
+            remaining = max(0, 5 - record.attempts)
+            if remaining == 0:
+                record.used = True
+                session.flush()
+                raise ValueError("Mã xác nhận không đúng và đã bị khóa do nhập sai quá 5 lần. Vui lòng yêu cầu gửi lại mã mới.")
+            session.flush()
+            raise ValueError(f"Mã xác nhận không chính xác (còn {remaining} lần thử).")
+
+        user.password_hash = hash_password(new_password)
+        record.used = True
+        session.flush()
+        return _user_to_dict(user)
+
+
+def change_user_password(user_id: int, current_password: str, new_password: str) -> dict[str, Any]:
+    """Đổi mật khẩu cho người dùng đã đăng nhập sau khi xác minh mật khẩu hiện tại."""
+    if len(new_password.strip()) < 6:
+        raise ValueError("Mật khẩu mới phải có ít nhất 6 ký tự.")
+    if current_password == new_password:
+        raise ValueError("Mật khẩu mới không được trùng với mật khẩu hiện tại.")
+
+    with get_session() as session:
+        user = session.get(User, user_id)
+        if user is None:
+            raise ValueError("Không tìm thấy tài khoản người dùng.")
+        if not verify_password(current_password, user.password_hash):
+            raise ValueError("Mật khẩu hiện tại không chính xác.")
+
+        user.password_hash = hash_password(new_password)
+        session.flush()
+        return _user_to_dict(user)
+
+
 def list_users(role: str | None = None) -> list[dict[str, Any]]:
     with get_session() as session:
         stmt = select(User).order_by(User.role.asc(), User.id.asc())

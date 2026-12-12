@@ -8,12 +8,15 @@
 from __future__ import annotations
 
 import contextvars
+import html
 import imaplib
 import logging
+import re
 import smtplib
 from email import message_from_bytes
 from email.header import decode_header
 from email.message import EmailMessage
+from email.utils import parseaddr
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -311,57 +314,115 @@ def _decode_mime_header(raw_val: str | None) -> str:
     return "".join(result)
 
 
+def _get_gmail_credentials() -> tuple[str, str]:
+    email_addr = (settings.email_address or "").strip()
+    app_pw = re.sub(r"\s+", "", settings.email_app_password or "")
+    return email_addr, app_pw
+
+
+def _html_to_text(raw_html: str) -> str:
+    cleaned = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", raw_html)
+    cleaned = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", cleaned)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = html.unescape(cleaned)
+    cleaned = re.sub(r"[ \t\r]+", " ", cleaned)
+    cleaned = re.sub(r"\n{2,}", "\n", cleaned)
+    return cleaned.strip()
+
+
+def _extract_email_body(msg: Any) -> str:
+    plain_parts: list[str] = []
+    html_parts: list[str] = []
+
+    if msg.is_multipart():
+        for part in msg.walk():
+            disposition = str(part.get("Content-Disposition") or "").lower()
+            if "attachment" in disposition:
+                continue
+            ctype = part.get_content_type()
+            payload = part.get_payload(decode=True)
+            if not payload:
+                continue
+            text = payload.decode(part.get_content_charset() or "utf-8", errors="ignore").strip()
+            if not text:
+                continue
+            if ctype == "text/plain":
+                plain_parts.append(text)
+            elif ctype == "text/html":
+                html_parts.append(text)
+    else:
+        payload = msg.get_payload(decode=True) or b""
+        text = payload.decode(msg.get_content_charset() or "utf-8", errors="ignore").strip()
+        if msg.get_content_type() == "text/html":
+            html_parts.append(text)
+        else:
+            plain_parts.append(text)
+
+    if plain_parts:
+        return "\n".join(plain_parts).strip()
+    if html_parts:
+        return _html_to_text("\n".join(html_parts))
+    return ""
+
+
 def read_inbox_emails(limit: int = 5) -> list[dict[str, Any]]:
     """Đọc các email mới nhất qua IMAP (hoặc trả về lịch sử cục bộ nếu chưa cấu hình App Password)."""
-    if not (settings.email_address and settings.email_app_password):
-        sender_label = settings.email_address or "Thư ký ảo Khoa CNTT (Chế độ cục bộ)"
+    email_addr, app_pw = _get_gmail_credentials()
+    if not (email_addr and app_pw):
+        sender_label = email_addr or "Thư ký ảo Khoa CNTT (Chế độ cục bộ)"
         return [
             {
                 "from": "Hệ thống Khoa CNTT (Local)",
+                "sender_email": "",
                 "to": "Người dùng",
                 "subject": "Chế độ Email cục bộ (chưa cấu hình Gmail App Password)",
                 "snippet": "Bạn có thể thêm EMAIL_ADDRESS và EMAIL_APP_PASSWORD vào backend/.env để kết nối Gmail thật.",
+                "body": "Bạn có thể thêm EMAIL_ADDRESS và EMAIL_APP_PASSWORD vào backend/.env để kết nối Gmail thật.",
+                "date": "",
                 "source": "local_demo",
             }
         ] + [
             {
                 "from": sender_label,
+                "sender_email": item["recipient"],
                 "to": item["recipient"],
                 "subject": item["subject"],
                 "snippet": item["body"][:200],
+                "body": item["body"],
+                "date": item.get("created_at", ""),
                 "source": item["status"],
             }
             for item in list_email_logs(limit=limit)
         ]
 
     emails: list[dict[str, Any]] = []
-    with imaplib.IMAP4_SSL("imap.gmail.com", timeout=10) as mail:
-        mail.login(settings.email_address, settings.email_app_password)
-        mail.select("INBOX")
+    with imaplib.IMAP4_SSL("imap.gmail.com", timeout=15) as mail:
+        mail.login(email_addr, app_pw)
+        mail.select("INBOX", readonly=True)
         _, data = mail.search(None, "ALL")
         ids = (data[0] or b"").split()
         for msg_id in reversed(ids[-limit:]):
             _, msg_data = mail.fetch(msg_id, "(RFC822)")
+            if not msg_data or not isinstance(msg_data[0], tuple):
+                continue
             raw_bytes = msg_data[0][1]
             msg = message_from_bytes(raw_bytes)
             sender = _decode_mime_header(msg.get("From"))
-            subject = _decode_mime_header(msg.get("Subject"))
-            body_text = ""
-            if msg.is_multipart():
-                for part in msg.walk():
-                    if part.get_content_type() == "text/plain":
-                        payload = part.get_payload(decode=True) or b""
-                        body_text = payload.decode(part.get_content_charset() or "utf-8", errors="ignore")
-                        break
-            else:
-                payload = msg.get_payload(decode=True) or b""
-                body_text = payload.decode(msg.get_content_charset() or "utf-8", errors="ignore")
+            reply_to = _decode_mime_header(msg.get("Reply-To"))
+            sender_email = parseaddr(reply_to or sender)[1] or parseaddr(sender)[1]
+            subject = _decode_mime_header(msg.get("Subject")) or "(Không có tiêu đề)"
+            date_hdr = _decode_mime_header(msg.get("Date"))
+            body_text = _extract_email_body(msg)
             emails.append(
                 {
+                    "id": msg_id.decode("ascii", errors="ignore"),
                     "from": sender,
-                    "to": settings.email_address,
+                    "sender_email": sender_email,
+                    "to": email_addr,
                     "subject": subject,
-                    "snippet": body_text.strip()[:300],
+                    "snippet": body_text[:300],
+                    "body": body_text[:2000],
+                    "date": date_hdr,
                     "source": "gmail_imap",
                 }
             )
@@ -370,20 +431,21 @@ def read_inbox_emails(limit: int = 5) -> list[dict[str, Any]]:
 
 def send_smtp_email(recipient: str, subject: str, body: str) -> dict[str, Any]:
     """Gửi email qua Gmail SMTP (App Password) hoặc lưu bản mô phỏng cục bộ nếu chưa cấu hình/offline."""
-    if not (settings.email_address and settings.email_app_password):
+    email_addr, app_pw = _get_gmail_credentials()
+    if not (email_addr and app_pw):
         return log_email("outbound", recipient, subject, body, status="simulated")
 
     msg = EmailMessage()
-    msg["From"] = settings.email_address
-    msg["To"] = recipient
+    msg["From"] = email_addr
+    msg["To"] = recipient.strip()
     msg["Subject"] = subject
     msg.set_content(body)
 
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as smtp:
-        smtp.login(settings.email_address, settings.email_app_password)
+        smtp.login(email_addr, app_pw)
         smtp.send_message(msg)
 
-    return log_email("outbound", recipient, subject, body, status="sent")
+    return log_email("outbound", recipient.strip(), subject, body, status="sent")
 
 
 @tool
