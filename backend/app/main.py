@@ -490,7 +490,7 @@ def download_file_endpoint(
     return FileResponse(path=str(found), filename=found.name)
 
 
-# === TAB 2: Lịch hẹn (student xem/đặt của mình; lecturer xem/duyệt của mình; admin toàn quyền) & Hộp thư (lecturer | admin) ===
+# === TAB 2: Lịch hẹn (student xem/đặt của mình; lecturer xem/duyệt của mình; admin toàn quyền) & Hộp thư Khoa (CHỈ admin) ===
 @app.get("/api/lecturers")
 def get_lecturers_endpoint(
     _: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
@@ -611,7 +611,7 @@ def download_appointment_ics_endpoint(
 @app.get("/api/emails")
 def get_emails_endpoint(
     limit: int = 10,
-    _: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+    _: dict[str, Any] = Depends(require_roles("admin")),
 ) -> dict[str, Any]:
     try:
         inbox = read_inbox_emails(limit=limit)
@@ -626,7 +626,7 @@ def get_emails_endpoint(
 @app.post("/api/emails/send")
 def send_email_endpoint(
     payload: EmailSendRequest,
-    _: dict[str, Any] = Depends(require_roles("lecturer", "admin")),
+    _: dict[str, Any] = Depends(require_roles("admin")),
 ) -> dict[str, Any]:
     try:
         record = send_smtp_email(

@@ -221,9 +221,11 @@ export default function HomePage() {
     safeTab === "chat"
       ? "Trò chuyện Thư ký ảo"
       : safeTab === "schedule"
-      ? currentUser.role === "student"
-        ? "Lịch hẹn của tôi"
-        : "Lịch hẹn & Hộp thư"
+      ? currentUser.role === "admin"
+        ? "Lịch hẹn & Hộp thư Khoa"
+        : currentUser.role === "lecturer"
+        ? "Quản lý lịch hẹn"
+        : "Lịch hẹn của tôi"
       : "Kho tài liệu & Tin tức Khoa";
 
   const sidebarContent = (
@@ -277,7 +279,11 @@ export default function HomePage() {
             <span className="flex items-center gap-2.5">
               <CalendarClock className="h-4 w-4 shrink-0" />
               <span>
-                {currentUser.role === "student" ? "2. Lịch hẹn của tôi" : "2. Lịch hẹn & Hộp thư"}
+                {currentUser.role === "admin"
+                  ? "2. Lịch hẹn & Hộp thư"
+                  : currentUser.role === "lecturer"
+                  ? "2. Quản lý lịch hẹn"
+                  : "2. Lịch hẹn của tôi"}
               </span>
             </span>
             {currentUser.role !== "student" && pendingCount > 0 && (

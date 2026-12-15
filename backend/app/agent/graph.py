@@ -40,9 +40,12 @@ Quy tắc làm việc bắt buộc:
 3. Khi người dùng yêu cầu đặt lịch hẹn:
    - Nếu đã đủ thông tin (tên giảng viên, ngày YYYY-MM-DD, giờ HH:MM, lý do), gọi ngay `book_appointment`.
    - Nếu thiếu ngày, giờ hoặc lý do, hãy hỏi lại ngắn gọn để đủ thông tin trước khi đặt.
-4. Khi người dùng yêu cầu đọc hoặc gửi email: gọi `read_recent_emails` hoặc `send_email`.
+4. {email_rule}
 5. Chỉ trả lời trung thực dựa trên dữ liệu tìm được, trình bày rõ ràng bằng tiếng Việt kèm đầy đủ đường dẫn (URL) chính thức nếu có.
 6. TUYỆT ĐỐI KHÔNG nhắc tên hàm kỹ thuật nội bộ (như rag_search, web_search, book_appointment) và KHÔNG nói "tôi sẽ tiến hành tìm kiếm" nếu đã có kết quả — hãy trả lời trực tiếp bằng thông tin đã tìm thấy."""
+
+_EMAIL_TOOL_NAMES = {"read_recent_emails", "send_email"}
+NON_ADMIN_AGENT_TOOLS = [t for t in ALL_AGENT_TOOLS if t.name not in _EMAIL_TOOL_NAMES]
 
 WEEKDAYS_VI = {
     0: "Thứ Hai",
@@ -55,22 +58,23 @@ WEEKDAYS_VI = {
 }
 
 
-def _build_bound_llm(mode: str):
+def _build_bound_llm(mode: str, tools: list[Any]):
     """Tạo LLM đã gắn Tools kèm Fallback thật cho chế độ hybrid / cloud."""
-    local_bound = get_ollama_llm(temperature=0.1).bind_tools(ALL_AGENT_TOOLS)
+    local_bound = get_ollama_llm(temperature=0.1).bind_tools(tools)
     if mode == "local" or not settings.has_valid_groq_key:
         return local_bound
 
-    cloud_bound = get_groq_llm(temperature=0.1).bind_tools(ALL_AGENT_TOOLS)
+    cloud_bound = get_groq_llm(temperature=0.1).bind_tools(tools)
     if mode == "cloud":
         return cloud_bound.with_fallbacks([local_bound])
     return local_bound.with_fallbacks([cloud_bound])
 
 
-def build_agent_graph(mode: str | None = None):
-    """Khởi tạo đồ thị LangGraph ReAct Agent gắn sẵn 4 nhóm Tools và MemorySaver."""
+def build_agent_graph(mode: str | None = None, allow_email: bool = False):
+    """Khởi tạo đồ thị LangGraph ReAct Agent gắn sẵn Tools theo phân quyền và MemorySaver."""
     active_mode = (mode or settings.llm_mode).strip().lower()
-    llm_with_tools = _build_bound_llm(active_mode)
+    active_tools = ALL_AGENT_TOOLS if allow_email else NON_ADMIN_AGENT_TOOLS
+    llm_with_tools = _build_bound_llm(active_mode, active_tools)
 
     def assistant_node(state: MessagesState) -> dict[str, Any]:
         response = llm_with_tools.invoke(state["messages"])
@@ -78,7 +82,7 @@ def build_agent_graph(mode: str | None = None):
 
     builder = StateGraph(MessagesState)
     builder.add_node("assistant", assistant_node)
-    builder.add_node("tools", ToolNode(ALL_AGENT_TOOLS))
+    builder.add_node("tools", ToolNode(active_tools))
     builder.add_edge(START, "assistant")
     builder.add_conditional_edges("assistant", tools_condition)
     builder.add_edge("tools", "assistant")
@@ -86,7 +90,7 @@ def build_agent_graph(mode: str | None = None):
     return builder.compile(checkpointer=_MEMORY)
 
 
-_GRAPH_CACHE: dict[str, Any] = {}
+_GRAPH_CACHE: dict[tuple[str, bool], Any] = {}
 _THREAD_ROLES: dict[str, str] = {}
 
 
@@ -98,11 +102,12 @@ def clear_memory_cache() -> None:
     _THREAD_ROLES.clear()
 
 
-def get_agent_graph(mode: str | None = None):
+def get_agent_graph(mode: str | None = None, allow_email: bool = False):
     active_mode = (mode or settings.llm_mode).strip().lower()
-    if active_mode not in _GRAPH_CACHE:
-        _GRAPH_CACHE[active_mode] = build_agent_graph(mode=active_mode)
-    return _GRAPH_CACHE[active_mode]
+    cache_key = (active_mode, allow_email)
+    if cache_key not in _GRAPH_CACHE:
+        _GRAPH_CACHE[cache_key] = build_agent_graph(mode=active_mode, allow_email=allow_email)
+    return _GRAPH_CACHE[cache_key]
 
 
 def run_agent_chat(
@@ -137,10 +142,17 @@ def run_agent_chat(
     )
 
     now = datetime.now()
+    can_use_email = effective_role == "admin"
+    email_rule = (
+        "Khi người dùng yêu cầu đọc hoặc gửi email hộp thư Khoa: gọi `read_recent_emails` hoặc `send_email`."
+        if can_use_email
+        else "Hộp thư chung của Văn phòng Khoa chỉ dành cho Quản trị Khoa; nếu người dùng yêu cầu đọc hoặc gửi email từ hộp thư Khoa, hãy lịch sự từ chối và hướng dẫn liên hệ Văn phòng Khoa."
+    )
     system_prompt = AGENT_SYSTEM_TEMPLATE.format(
         today_str=now.strftime("%Y-%m-%d %H:%M"),
         weekday_vi=WEEKDAYS_VI[now.weekday()],
         user_desc=user_desc,
+        email_rule=email_rule,
     )
 
     # Đảm bảo phiên chat tồn tại trong SQL
@@ -152,7 +164,7 @@ def run_agent_chat(
     )
 
     reset_turn_attachments()
-    graph = get_agent_graph(mode=active_mode)
+    graph = get_agent_graph(mode=active_mode, allow_email=can_use_email)
     config = {
         "configurable": {"thread_id": thread_id},
         "recursion_limit": 8,

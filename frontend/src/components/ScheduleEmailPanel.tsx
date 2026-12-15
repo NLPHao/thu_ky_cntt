@@ -49,6 +49,7 @@ export default function ScheduleEmailPanel({
   onAppointmentsUpdated,
 }: ScheduleEmailPanelProps) {
   const isStudent = activeUser.role === "student";
+  const canAccessEmail = activeUser.role === "admin";
 
   const [lecturers, setLecturers] = useState<LecturerItem[]>([]);
   const [officeHours, setOfficeHours] = useState<OfficeHourItem[]>([]);
@@ -116,7 +117,7 @@ export default function ScheduleEmailPanel({
   useEffect(() => {
     setStudentName(isStudent ? activeUser.full_name : "Nguyễn Văn An");
     loadSchedule(statusFilter);
-    if (!isStudent) {
+    if (canAccessEmail) {
       loadEmails();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -255,10 +256,10 @@ export default function ScheduleEmailPanel({
             <Calendar className="h-4 w-4" />
             {isStudent ? `Lịch hẹn của bạn (${appointments.length})` : `Quản lý Lịch hẹn (${appointments.length})`}
           </TabsTrigger>
-          {!isStudent && (
+          {canAccessEmail && (
             <TabsTrigger value="emails" className="min-h-[40px] flex-1 gap-1.5 px-4 sm:flex-initial">
               <Mail className="h-4 w-4" />
-              Hộp thư ({emailLogs.length})
+              Hộp thư Khoa ({emailLogs.length})
             </TabsTrigger>
           )}
         </TabsList>
@@ -549,7 +550,7 @@ export default function ScheduleEmailPanel({
           </div>
         </TabsContent>
 
-        {!isStudent && (
+        {canAccessEmail && (
           <TabsContent value="emails">
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               <Card className="border-[#E6E0D8] bg-white p-4 lg:col-span-5">
