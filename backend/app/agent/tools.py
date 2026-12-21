@@ -26,11 +26,15 @@ from langchain_core.tools import tool
 from app.config import settings
 from app.db import (
     create_appointment,
+    format_suggested_slots,
+    get_lecturer_teaching_schedule,
+    is_meaningful_appointment_reason,
     is_within_office_hours,
     list_appointments,
     list_email_logs,
     list_office_hours,
     log_email,
+    suggest_available_slots,
 )
 from app.llm import clean_model_output, get_ollama_llm
 from app.rag.vectorstore import search_documents_with_scores
@@ -273,42 +277,69 @@ def web_search(query: str) -> str:
     return _perform_ntu_web_search(query)
 
 
+def _split_lecturer_names(raw_names: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r"\s*(?:,|;|\bvà\b|&|\+)\s*", raw_names or "", flags=re.IGNORECASE)]
+    return [p for p in parts if len(p) >= 2]
+
+
 @tool
 def check_lecturer_schedule(lecturer_name: str = "", date: str = "") -> str:
     """
-    CHỈ dùng công cụ này khi người dùng hỏi lịch rảnh/Office Hours của MỘT GIẢNG VIÊN CỤ THỂ
-    (ví dụ: cô Phạm Thị Thu Thúy, thầy Bùi Chí Thành, thầy Huỳnh Tuấn Anh) hoặc xem các lịch hẹn đã đặt với giảng viên.
-    KHÔNG dùng cho câu hỏi chung về giờ làm việc Văn phòng Khoa hay thủ tục hành chính.
+    Tra cứu lịch tiếp sinh viên, lịch giảng dạy trên lớp (khung giờ giảng viên bận), các lịch hẹn đã đặt
+    và ĐỀ XUẤT CÁC KHUNG GIỜ TRỐNG GẦN NHẤT (kể cả ngay trong ngày hôm nay nếu còn trống) của một hoặc nhiều giảng viên.
+    Dùng công cụ này khi sinh viên hỏi giảng viên rảnh lúc nào, muốn gặp ngay trong ngày, hoặc cần tìm khung giờ trống.
     """
-    oh_list = list_office_hours(lecturer_name or None)
-    try:
-        appts = list_appointments(lecturer_name=lecturer_name or None, date_str=date or None)
-    except ValueError:
-        appts = list_appointments(lecturer_name=lecturer_name or None)
+    names = _split_lecturer_names(lecturer_name) if lecturer_name.strip() else [""]
+    sections: list[str] = [
+        "Quy định giờ hành chính tiếp sinh viên Khoa CNTT: Thứ 2 – Thứ 6 (Sáng 07:30–11:30, Chiều 13:30–17:00; nghỉ trưa 11:30–13:30 và cuối tuần)."
+    ]
 
-    parts: list[str] = []
-    if oh_list:
-        oh_lines = [
-            f"- {s['lecturer_name']} ({s['lecturer_email']}): {s['day_name']} "
-            f"{s['start_time']}–{s['end_time']} tại {s['room']}"
-            for s in oh_list
-        ]
-        parts.append("Khung giờ tiếp sinh viên gợi ý của giảng viên (mọi lịch đặt đều cần giảng viên duyệt xác nhận):\n" + "\n".join(oh_lines))
-    else:
-        parts.append(f"Chưa có thông tin khung giờ tiếp sinh viên của giảng viên '{lecturer_name}'.")
+    for single_name in names:
+        oh_list = list_office_hours(single_name or None)
+        teaching_list = get_lecturer_teaching_schedule(single_name) if single_name else []
+        try:
+            appts = list_appointments(lecturer_name=single_name or None, date_str=date or None)
+        except ValueError:
+            appts = list_appointments(lecturer_name=single_name or None)
 
-    active_appts = [a for a in appts if a["status"] in {"Approved", "Pending"}]
-    if active_appts:
-        appt_lines = [
-            f"- #{a['id']} | {a['lecturer_name']} | {a['date']} {a['time_slot']} | "
-            f"SV: {a['student_name']} | Trạng thái: {a['status']}"
-            for a in active_appts[:10]
-        ]
-        parts.append("Các lịch hẹn đã có:\n" + "\n".join(appt_lines))
-    else:
-        parts.append("Hiện chưa có lịch hẹn nào bị trùng.")
+        parts: list[str] = []
+        if oh_list:
+            oh_lines = [
+                f"- {s['lecturer_name']} ({s['lecturer_email']}): {s['day_name']} "
+                f"{s['start_time']}–{s['end_time']} tại {s['room']}"
+                for s in oh_list[:12]
+            ]
+            parts.append("Khung giờ tiếp sinh viên gợi ý:\n" + "\n".join(oh_lines))
+        elif single_name:
+            parts.append(f"Không tìm thấy khung giờ tiếp sinh viên cho giảng viên '{single_name}'.")
 
-    return "\n\n".join(parts)
+        if teaching_list:
+            teach_lines = [
+                f"- {t['day_name']} ({t['start_time']}–{t['end_time']}): Đang giảng dạy học phần "
+                f"'{t['course']}' tại {t['classroom']} (BẬN — không tiếp sinh viên)"
+                for t in teaching_list
+            ]
+            parts.append("Lịch giảng dạy cố định trên lớp (khung giờ bận):\n" + "\n".join(teach_lines))
+
+        active_appts = [a for a in appts if a["status"] in {"Approved", "Pending"}]
+        if active_appts:
+            appt_lines = [
+                f"- #{a['id']} | {a['lecturer_name']} | {a['date']} {a['time_slot']} | "
+                f"SV: {a['student_name']} | Trạng thái: {a['status']}"
+                for a in active_appts[:8]
+            ]
+            parts.append("Các khung giờ đã có sinh viên đăng ký:\n" + "\n".join(appt_lines))
+        else:
+            parts.append("Hiện chưa có lịch hẹn nào bị trùng.")
+
+        if single_name:
+            suggested_txt = format_suggested_slots(single_name, prefer_date=date or None, limit=4)
+            if suggested_txt:
+                parts.append(suggested_txt)
+
+        sections.append("\n\n".join(parts))
+
+    return "\n\n====================\n\n".join(sections)
 
 
 _POLITE_MARKERS = ("kính", "xin phép", "mong thầy", "mong cô", "trân trọng", "dạ thưa")
@@ -496,22 +527,32 @@ def book_appointment(
     lecturer_name: str,
     date: str,
     time_slot: str,
-    reason: str,
+    reason: str = "",
     student_name: str = "",
     student_id: str = "",
     student_email: str = "",
 ) -> str:
     """
-    Đặt yêu cầu lịch hẹn gặp giảng viên Khoa CNTT.
+    Đặt yêu cầu lịch hẹn gặp một hoặc nhiều giảng viên Khoa CNTT.
     Tham số:
-    - lecturer_name: Tên giảng viên (ví dụ: Bùi Chí Thành, Phạm Thị Thu Thúy)
+    - lecturer_name: Tên một giảng viên hoặc nhiều giảng viên cách nhau bởi dấu phẩy / chữ 'và'
     - date: Ngày hẹn định dạng YYYY-MM-DD (ví dụ: 2026-12-24)
-    - time_slot: Giờ hẹn định dạng HH:MM (ví dụ: 09:00, 14:00)
-    - reason: Nội dung/lý do sinh viên muốn trao đổi (hệ thống sẽ tự chau chuốt lại thật lịch sự trước khi gửi giảng viên)
-    - student_name: Tên sinh viên đặt lịch (tự động lấy theo tài khoản đang đăng nhập nếu để trống)
-    Mọi lịch hẹn đều được đưa vào trạng thái Chờ duyệt (Pending) và tự động gửi thông báo kèm email đến giảng viên;
-    khi nào giảng viên phê duyệt thì lịch hẹn mới chính thức được xác nhận lên lịch.
+    - time_slot: Giờ hẹn định dạng HH:MM trong giờ hành chính Thứ 2-Thứ 6 (07:30-11:30 hoặc 13:30-17:00)
+    - reason: Lý do/nội dung trao đổi cụ thể do sinh viên cung cấp (BẮT BUỘC phải có; để trống nếu sinh viên chưa nêu)
+    - student_name: Tên sinh viên đặt lịch (tự lấy theo tài khoản đang đăng nhập nếu để trống)
+    Hệ thống tự động kiểm tra giờ hành chính, lịch giảng dạy của giảng viên, trùng lịch người đặt trước,
+    tách tạo nhiều lịch hẹn riêng nếu gặp nhiều giảng viên, chau chuốt lời nhắn lịch sự và gửi thông báo/email chờ duyệt.
     """
+    if not is_meaningful_appointment_reason(reason):
+        return (
+            "CHƯA THỂ ĐẶT LỊCH: Sinh viên chưa cung cấp lý do hoặc nội dung trao đổi cụ thể. "
+            "Hãy yêu cầu sinh viên bổ sung rõ nội dung/vấn đề muốn trao đổi với giảng viên trước khi tạo lịch hẹn."
+        )
+
+    lecturer_targets = _split_lecturer_names(lecturer_name)
+    if not lecturer_targets:
+        return "CHƯA THỂ ĐẶT LỊCH: Vui lòng cung cấp tên giảng viên Khoa CNTT cần hẹn gặp."
+
     active_user = _turn_user_var.get()
     is_logged_student = bool(active_user and active_user.get("role") == "student")
 
@@ -524,40 +565,62 @@ def book_appointment(
     resolved_email = active_user["email"] if is_logged_student else student_email.strip()
     resolved_uid = active_user["id"] if is_logged_student else None
 
-    polite_reason = polish_appointment_reason(reason, lecturer_name=lecturer_name, force=False)
+    outputs: list[str] = []
+    used_student_slots: set[tuple[str, str]] = set()
 
-    try:
-        record = create_appointment(
-            student_name=resolved_name,
-            lecturer_name=lecturer_name,
-            date_str=date,
-            time_slot=time_slot,
-            reason=polite_reason,
-            student_id=resolved_sid,
-            student_email=resolved_email,
-            student_user_id=resolved_uid,
+    for idx, target_lec in enumerate(lecturer_targets):
+        chosen_date = date
+        chosen_time = time_slot
+
+        # Khi sinh viên đặt gặp NHIỀU giảng viên cùng lúc (TH 7), tự tách khung giờ kế tiếp để không tự trùng giờ
+        if idx > 0:
+            alt = suggest_available_slots(
+                lecturer_name=target_lec,
+                prefer_date=date,
+                limit=1,
+                exclude_student_slots=used_student_slots,
+            )
+            if alt:
+                chosen_date = alt[0]["date"]
+                chosen_time = alt[0]["time_slot"]
+
+        polite_reason = polish_appointment_reason(reason, lecturer_name=target_lec, force=False)
+        try:
+            record = create_appointment(
+                student_name=resolved_name,
+                lecturer_name=target_lec,
+                date_str=chosen_date,
+                time_slot=chosen_time,
+                reason=polite_reason,
+                student_id=resolved_sid,
+                student_email=resolved_email,
+                student_user_id=resolved_uid,
+            )
+        except ValueError as exc:
+            outputs.append(f"Không thể đặt lịch với '{target_lec}': {exc}")
+            continue
+        except Exception as exc:  # noqa: BLE001
+            outputs.append(f"Lỗi khi lưu lịch hẹn với '{target_lec}': {exc}")
+            continue
+
+        used_student_slots.add((record["date"], record["time_slot"]))
+        mail_rec = notify_lecturer_new_appointment(record)
+        mail_note = (
+            "Đã gửi thông báo trên hệ thống và gửi email thông báo tới Giảng viên."
+            if mail_rec.get("status") == "sent"
+            else "Đã gửi thông báo chờ duyệt trên hệ thống và ghi nhận thư thông báo cho Giảng viên."
         )
-    except ValueError as exc:
-        return f"Không thể đặt lịch: {exc}"
-    except Exception as exc:  # noqa: BLE001
-        return f"Lỗi khi lưu lịch hẹn: {exc}"
+        outputs.append(
+            f"Đã tạo yêu cầu lịch hẹn riêng #{record['id']} (Trạng thái: ĐANG CHỜ GIẢNG VIÊN PHÊ DUYỆT):\n"
+            f"- Giảng viên: {record['lecturer_name']}\n"
+            f"- Sinh viên : {record['student_name']}\n"
+            f"- Thời gian đề xuất: {record['date']} lúc {record['time_slot']}\n"
+            f"- Địa điểm dự kiến: {record.get('room', 'Tầng 7 Nhà Đa năng')}\n"
+            f"- Lời nhắn lịch sự đã gửi tới Giảng viên: \"{record['reason']}\"\n"
+            f"- Thông báo: {mail_note} Khi nào Giảng viên phê duyệt thì lịch mới chính thức được xác nhận."
+        )
 
-    mail_rec = notify_lecturer_new_appointment(record)
-    mail_note = (
-        "Đã gửi thông báo trên hệ thống và gửi email thông báo tới Giảng viên."
-        if mail_rec.get("status") == "sent"
-        else "Đã gửi thông báo chờ duyệt trên hệ thống và ghi nhận thư thông báo cho Giảng viên."
-    )
-
-    return (
-        f"Đã tạo yêu cầu lịch hẹn #{record['id']} (Trạng thái: ĐANG CHỜ GIẢNG VIÊN PHÊ DUYỆT):\n"
-        f"- Giảng viên: {record['lecturer_name']}\n"
-        f"- Sinh viên : {record['student_name']}\n"
-        f"- Thời gian đề xuất: {record['date']} lúc {record['time_slot']}\n"
-        f"- Địa điểm dự kiến: {record.get('room', 'Tầng 7 Nhà Đa năng')}\n"
-        f"- Lời nhắn lịch sự đã gửi tới Giảng viên: \"{record['reason']}\"\n"
-        f"- Thông báo: {mail_note} Khi nào Giảng viên bấm Phê duyệt, lịch hẹn sẽ chính thức được xác nhận lên lịch."
-    )
+    return "\n\n---\n\n".join(outputs)
 
 
 def _decode_mime_header(raw_val: str | None) -> str:

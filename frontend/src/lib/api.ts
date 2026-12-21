@@ -289,8 +289,36 @@ export const deleteChatSession = (threadId: string) =>
 export const fetchLecturers = () =>
   apiFetch<{ items: LecturerItem[] }>("/api/lecturers");
 
+export interface TeachingSlotItem {
+  lecturer_name: string;
+  day_of_week: number;
+  day_name: string;
+  start_time: string;
+  end_time: string;
+  course: string;
+  classroom: string;
+}
+
+export interface SuggestedSlotItem {
+  date: string;
+  day_name: string;
+  time_slot: string;
+  room: string;
+  kind: string;
+}
+
 export const fetchOfficeHours = () =>
   apiFetch<{ items: OfficeHourItem[] }>("/api/office-hours");
+
+export const fetchLecturerAvailability = (lecturerName: string, preferDate?: string) => {
+  const params = new URLSearchParams({ lecturer_name: lecturerName });
+  if (preferDate) params.set("prefer_date", preferDate);
+  return apiFetch<{
+    office_hours: OfficeHourItem[];
+    teaching_schedule: TeachingSlotItem[];
+    suggested_slots: SuggestedSlotItem[];
+  }>(`/api/lecturers/availability?${params.toString()}`);
+};
 
 export const fetchAppointments = (status?: string) => {
   const q = status && status !== "ALL" ? `?status=${encodeURIComponent(status)}` : "";

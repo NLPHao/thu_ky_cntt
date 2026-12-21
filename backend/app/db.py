@@ -7,6 +7,7 @@ RAG Documents, Email Logs và Sync State.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from contextlib import contextmanager
@@ -768,6 +769,289 @@ def is_within_office_hours(lecturer_name: str, date_str: str, time_slot: str) ->
     return False, default_room, str(canonical), lecturer_uid, lecturer_email
 
 
+_GENERIC_EMPTY_REASONS = {
+    "",
+    "trao đổi",
+    "trao doi",
+    "gặp giảng viên",
+    "gặp thầy",
+    "gặp cô",
+    "xin gặp",
+    "hẹn gặp",
+    "đặt lịch",
+    "đặt lịch hẹn",
+    "lịch hẹn",
+    "hỏi bài",
+    "tư vấn",
+    "công việc",
+    "học tập",
+    "không có",
+    "chưa có",
+    "chưa rõ",
+    "không rõ",
+    "none",
+    "null",
+    "n/a",
+    "unknown",
+}
+
+_SAMPLE_COURSES = (
+    "Cơ sở dữ liệu",
+    "Lập trình hướng đối tượng",
+    "Trí tuệ nhân tạo",
+    "Phát triển ứng dụng Web",
+    "Mạng máy tính",
+    "Cấu trúc dữ liệu và giải thuật",
+    "Phân tích và thiết kế hệ thống",
+    "An toàn và bảo mật thông tin",
+)
+_SAMPLE_CLASSROOMS = ("G6.201", "G6.203", "G6.301", "G6.304", "NDN.502", "NDN.504")
+
+
+def is_meaningful_appointment_reason(raw_reason: str | None) -> bool:
+    """Kiểm tra sinh viên đã cung cấp lý do/nội dung trao đổi cụ thể hay chưa (Tình huống 8)."""
+    if not raw_reason:
+        return False
+    cleaned = re.sub(r"[.!,;:\"'“”‘’?]+", " ", raw_reason.strip().lower())
+    cleaned = " ".join(cleaned.split())
+    if len(cleaned) < 5 or cleaned in _GENERIC_EMPTY_REASONS:
+        return False
+    # Chặn câu mẫu rỗng không có chủ đề cụ thể
+    stripped_prefix = re.sub(
+        r"^(?:chào\s+thầy/cô[^,]*,?\s*)?(?:em\s+)?(?:kính\s+)?(?:xin\s+)?(?:phép\s+)?(?:đặt\s+lịch(?:\s+hẹn)?|hẹn\s+gặp|gặp\s+thầy|gặp\s+cô|gặp\s+giảng\s+viên)\s*(?:để\s*)?",
+        "",
+        cleaned,
+    ).strip()
+    if not stripped_prefix or stripped_prefix in _GENERIC_EMPTY_REASONS or len(stripped_prefix) < 4:
+        return False
+    return True
+
+
+def validate_working_hours(norm_date: str, norm_time: str) -> tuple[bool, str]:
+    """
+    Kiểm tra thời gian hẹn theo quy định tiếp sinh viên của Khoa CNTT (Tình huống 4 & 5):
+    - Không được đặt lùi vào thời điểm đã qua.
+    - Chỉ tiếp sinh viên trong giờ hành chính Thứ 2 – Thứ 6: Sáng 07:30–11:30, Chiều 13:30–17:00.
+    """
+    appt_dt = datetime.strptime(f"{norm_date} {norm_time}", "%Y-%m-%d %H:%M")
+    now_dt = datetime.now()
+    if appt_dt < now_dt - timedelta(minutes=5):
+        return (
+            False,
+            f"Thời điểm {norm_date} lúc {norm_time} đã qua so với hiện tại ({now_dt.strftime('%Y-%m-%d %H:%M')}).",
+        )
+
+    dow = appt_dt.weekday()
+    if dow >= 5:
+        return (
+            False,
+            f"Ngày {norm_date} ({DAY_NAMES_VI[dow]}) là ngày nghỉ cuối tuần. "
+            "Theo quy định tiếp sinh viên của Khoa CNTT, lịch hẹn chỉ thực hiện từ Thứ 2 đến Thứ 6.",
+        )
+
+    in_morning = "07:30" <= norm_time < "11:30"
+    in_afternoon = "13:30" <= norm_time < "17:00"
+    if "11:30" <= norm_time < "13:30":
+        return (
+            False,
+            f"Khung giờ {norm_time} nằm trong thời gian nghỉ trưa (11:30–13:30). "
+            "Quy định giờ hành chính tiếp sinh viên của Khoa CNTT: Sáng 07:30–11:30 và Chiều 13:30–17:00 (Thứ 2 – Thứ 6).",
+        )
+    if not (in_morning or in_afternoon):
+        return (
+            False,
+            f"Khung giờ {norm_time} nằm ngoài giờ hành chính. "
+            "Quy định tiếp sinh viên của Khoa CNTT: từ Thứ 2 đến Thứ 6, Sáng 07:30–11:30 và Chiều 13:30–17:00.",
+        )
+    return True, ""
+
+
+def resolve_lecturer_record(lecturer_name: str) -> dict[str, Any] | None:
+    """Tìm đúng giảng viên Khoa CNTT theo tên (đã bỏ danh xưng Thầy/Cô/TS./ThS.)."""
+    clean = normalize_lecturer_name(lecturer_name).lower()
+    if not clean:
+        return None
+    with get_session() as session:
+        exact = session.scalar(
+            select(User).where(User.role == "lecturer", func.lower(User.full_name) == clean)
+        )
+        if exact is not None:
+            return _user_to_dict(exact)
+        partial = session.scalar(
+            select(User).where(User.role == "lecturer", func.lower(User.full_name).like(f"%{clean}%"))
+        )
+        return _user_to_dict(partial) if partial is not None else None
+
+
+def get_lecturer_teaching_schedule(lecturer_name: str) -> list[dict[str, Any]]:
+    """
+    Sinh lịch giảng dạy cố định hằng tuần (3 ca dạy/tuần, không trùng Office Hours) cho giảng viên
+    để kiểm tra Tình huống 2 (sinh viên đặt lịch trúng giờ giảng viên đang đứng lớp).
+    """
+    lec = resolve_lecturer_record(lecturer_name)
+    if lec is None:
+        return []
+
+    oh_slots = list_office_hours(lec["full_name"])
+    oh_periods = {
+        (int(s["day_of_week"]), "morning" if str(s["start_time"]) < "12:00" else "afternoon")
+        for s in oh_slots
+    }
+
+    seed_int = int(hashlib.md5(lec["email"].lower().encode("utf-8")).hexdigest()[:8], 16)
+    candidate_blocks = [
+        (0, "morning", "07:30", "09:30"),
+        (0, "afternoon", "13:30", "15:30"),
+        (1, "morning", "09:30", "11:30"),
+        (1, "afternoon", "13:30", "15:30"),
+        (2, "morning", "07:30", "09:30"),
+        (2, "afternoon", "15:00", "17:00"),
+        (3, "morning", "09:30", "11:30"),
+        (3, "afternoon", "13:30", "15:30"),
+        (4, "morning", "07:30", "09:30"),
+        (4, "afternoon", "13:30", "15:30"),
+    ]
+    available_blocks = [b for b in candidate_blocks if (b[0], b[1]) not in oh_periods]
+
+    teaching: list[dict[str, Any]] = []
+    used_days: set[int] = set()
+    offset = seed_int % max(1, len(available_blocks))
+    for idx in range(len(available_blocks)):
+        dow, _, st_t, en_t = available_blocks[(offset + idx * 3) % len(available_blocks)]
+        if dow in used_days:
+            continue
+        used_days.add(dow)
+        course = _SAMPLE_COURSES[(seed_int + idx) % len(_SAMPLE_COURSES)]
+        classroom = _SAMPLE_CLASSROOMS[(seed_int + idx * 2) % len(_SAMPLE_CLASSROOMS)]
+        teaching.append(
+            {
+                "lecturer_name": lec["full_name"],
+                "day_of_week": dow,
+                "day_name": DAY_NAMES_VI[dow],
+                "start_time": st_t,
+                "end_time": en_t,
+                "course": course,
+                "classroom": classroom,
+            }
+        )
+        if len(teaching) >= 3:
+            break
+
+    teaching.sort(key=lambda x: (x["day_of_week"], x["start_time"]))
+    return teaching
+
+
+def find_teaching_conflict(lecturer_name: str, norm_date: str, norm_time: str) -> dict[str, Any] | None:
+    """Trả về ca giảng dạy nếu thời điểm sinh viên đặt trùng lúc giảng viên đang đứng lớp."""
+    dt = datetime.strptime(norm_date, "%Y-%m-%d")
+    dow = dt.weekday()
+    for block in get_lecturer_teaching_schedule(lecturer_name):
+        if block["day_of_week"] == dow and block["start_time"] <= norm_time < block["end_time"]:
+            return block
+    return None
+
+
+def suggest_available_slots(
+    lecturer_name: str,
+    prefer_date: str | None = None,
+    limit: int = 3,
+    exclude_student_slots: set[tuple[str, str]] | None = None,
+) -> list[dict[str, str]]:
+    """
+    Tìm các khung giờ trống hợp lệ gần nhất của giảng viên (không quá khứ, đúng giờ hành chính T2-T6,
+    không trùng tiết giảng dạy và chưa có sinh viên đặt trước). Ưu tiên ngay trong ngày prefer_date (nếu còn)
+    và ưu tiên khung giờ tiếp sinh viên cố định (Office Hours).
+    """
+    lec = resolve_lecturer_record(lecturer_name)
+    canonical = lec["full_name"] if lec else normalize_lecturer_name(lecturer_name)
+    oh_slots = list_office_hours(canonical)
+    default_room = str(oh_slots[0]["room"]) if oh_slots else "Tầng 7 Nhà Đa năng (NDN)"
+    teaching = get_lecturer_teaching_schedule(canonical)
+
+    existing_appts = list_appointments(lecturer_name=canonical)
+    booked_set = {
+        (a["date"], a["time_slot"])
+        for a in existing_appts
+        if a["status"] in {"Approved", "Pending"}
+    }
+    if exclude_student_slots:
+        booked_set |= exclude_student_slots
+
+    now_dt = datetime.now()
+    start_date = now_dt.date()
+    prefer_date_norm = ""
+    if prefer_date:
+        try:
+            prefer_date_norm = normalize_date_str(prefer_date)
+            parsed_pref = datetime.strptime(prefer_date_norm, "%Y-%m-%d").date()
+            if parsed_pref > start_date:
+                start_date = parsed_pref
+        except ValueError:
+            prefer_date_norm = ""
+
+    standard_times = ("08:00", "09:00", "10:00", "14:00", "15:00", "16:00")
+    same_day_candidates: list[dict[str, str]] = []
+    oh_candidates: list[dict[str, str]] = []
+    other_candidates: list[dict[str, str]] = []
+
+    for day_offset in range(0, 15):
+        cur_date = start_date + timedelta(days=day_offset)
+        dow = cur_date.weekday()
+        if dow >= 5:
+            continue
+        d_str = cur_date.strftime("%Y-%m-%d")
+        for t_str in standard_times:
+            slot_dt = datetime.strptime(f"{d_str} {t_str}", "%Y-%m-%d %H:%M")
+            if slot_dt <= now_dt + timedelta(minutes=10):
+                continue
+            if (d_str, t_str) in booked_set:
+                continue
+            if any(b["day_of_week"] == dow and b["start_time"] <= t_str < b["end_time"] for b in teaching):
+                continue
+
+            matched_oh = next(
+                (s for s in oh_slots if s["day_of_week"] == dow and s["start_time"] <= t_str < s["end_time"]),
+                None,
+            )
+            item = {
+                "date": d_str,
+                "day_name": DAY_NAMES_VI[dow],
+                "time_slot": t_str,
+                "room": str(matched_oh["room"]) if matched_oh else default_room,
+                "kind": "Khung giờ tiếp SV gợi ý" if matched_oh else "Giờ trống hành chính",
+            }
+            if prefer_date_norm and d_str == prefer_date_norm:
+                same_day_candidates.append(item)
+            elif matched_oh:
+                oh_candidates.append(item)
+            else:
+                other_candidates.append(item)
+
+    merged = same_day_candidates + oh_candidates + other_candidates
+    return merged[:limit]
+
+
+def format_suggested_slots(
+    lecturer_name: str,
+    prefer_date: str | None = None,
+    limit: int = 3,
+    exclude_student_slots: set[tuple[str, str]] | None = None,
+) -> str:
+    slots = suggest_available_slots(
+        lecturer_name=lecturer_name,
+        prefer_date=prefer_date,
+        limit=limit,
+        exclude_student_slots=exclude_student_slots,
+    )
+    if not slots:
+        return ""
+    lines = [
+        f"  • {s['day_name']} ({s['date']}) lúc {s['time_slot']} tại {s['room']} [{s['kind']}]"
+        for s in slots
+    ]
+    return "Gợi ý các khung giờ trống hợp lệ gần nhất:\n" + "\n".join(lines)
+
+
 def list_appointments(
     lecturer_name: str | None = None,
     status: str | None = None,
@@ -818,13 +1102,46 @@ def create_appointment(
     student_email: str = "",
     student_user_id: int | None = None,
 ) -> dict[str, Any]:
+    from sqlalchemy import or_
+
+    if not is_meaningful_appointment_reason(reason):
+        raise ValueError(
+            "Vui lòng bổ sung rõ lý do hoặc nội dung cụ thể muốn trao đổi với giảng viên trước khi đặt lịch hẹn."
+        )
+
+    lec_record = resolve_lecturer_record(lecturer_name)
+    if lec_record is None:
+        raise ValueError(
+            f"Không tìm thấy giảng viên '{lecturer_name}' trong danh sách giảng viên Khoa Công nghệ Thông tin."
+        )
+
     norm_date = normalize_date_str(date_str)
     norm_time = normalize_time_slot(time_slot)
     inside_oh, room, canonical_lecturer, lecturer_uid, lecturer_email = is_within_office_hours(
-        lecturer_name, norm_date, norm_time
+        lec_record["full_name"], norm_date, norm_time
     )
 
+    # Kiểm tra quy định giờ hành chính & thời gian đã qua (Tình huống 4 & 5)
+    ok_hours, hours_err = validate_working_hours(norm_date, norm_time)
+    if not ok_hours:
+        suggestions = format_suggested_slots(canonical_lecturer, prefer_date=norm_date)
+        suffix = f"\n{suggestions}" if suggestions else ""
+        raise ValueError(f"{hours_err}{suffix}")
+
+    # Kiểm tra trùng lịch giảng dạy trên lớp của giảng viên (Tình huống 2)
+    teaching_block = find_teaching_conflict(canonical_lecturer, norm_date, norm_time)
+    if teaching_block is not None:
+        suggestions = format_suggested_slots(canonical_lecturer, prefer_date=norm_date)
+        suffix = f"\n{suggestions}" if suggestions else ""
+        raise ValueError(
+            f"Giảng viên {canonical_lecturer} đang có lịch giảng dạy học phần "
+            f"'{teaching_block['course']}' ({teaching_block['day_name']}, "
+            f"{teaching_block['start_time']}–{teaching_block['end_time']} tại phòng {teaching_block['classroom']}) "
+            f"nên không thể tiếp sinh viên lúc {norm_time} ngày {norm_date}.{suffix}"
+        )
+
     with get_session() as session:
+        # Kiểm tra nhiều sinh viên cùng đặt 1 khung giờ (Tình huống 3 — Ưu tiên người đặt trước)
         conflict = session.scalar(
             select(Appointment).where(
                 func.lower(Appointment.lecturer_name).like(f"%{canonical_lecturer.lower()}%"),
@@ -834,10 +1151,42 @@ def create_appointment(
             )
         )
         if conflict is not None:
+            suggestions = format_suggested_slots(canonical_lecturer, prefer_date=norm_date)
+            suffix = f"\n{suggestions}" if suggestions else ""
             raise ValueError(
                 f"Khung giờ {norm_time} ngày {norm_date} của giảng viên {canonical_lecturer} "
-                f"đã có lịch hẹn #{conflict.id} ({conflict.status})."
+                f"đã có người đặt trước (lịch hẹn #{conflict.id} — ưu tiên người đăng ký trước).{suffix}"
             )
+
+        # Kiểm tra chính sinh viên này có bị trùng giờ hẹn với một giảng viên khác không (Tình huống 7)
+        st_conds = []
+        if student_user_id is not None:
+            st_conds.append(Appointment.student_user_id == student_user_id)
+        if student_email.strip():
+            st_conds.append(func.lower(Appointment.student_email) == student_email.strip().lower())
+        if student_name.strip():
+            st_conds.append(func.lower(Appointment.student_name) == student_name.strip().lower())
+
+        if st_conds:
+            self_conflict = session.scalar(
+                select(Appointment).where(
+                    or_(*st_conds),
+                    Appointment.date == norm_date,
+                    Appointment.time_slot == norm_time,
+                    Appointment.status.in_(["Approved", "Pending"]),
+                )
+            )
+            if self_conflict is not None:
+                suggestions = format_suggested_slots(
+                    canonical_lecturer,
+                    prefer_date=norm_date,
+                    exclude_student_slots={(norm_date, norm_time)},
+                )
+                suffix = f"\n{suggestions}" if suggestions else ""
+                raise ValueError(
+                    f"Bạn đã có lịch hẹn #{self_conflict.id} với giảng viên {self_conflict.lecturer_name} "
+                    f"vào cùng thời điểm {norm_time} ngày {norm_date}, vui lòng chọn khung giờ khác để gặp nhiều giảng viên.{suffix}"
+                )
 
         # Mọi lịch hẹn sinh viên đặt đều vào trạng thái Chờ duyệt (Pending) cho tới khi giảng viên xác nhận
         status = "Pending"

@@ -30,10 +30,13 @@ import {
   EmailLogItem,
   LecturerItem,
   OfficeHourItem,
+  SuggestedSlotItem,
+  TeachingSlotItem,
   UserAccount,
   createAppointment,
   fetchAppointments,
   fetchEmails,
+  fetchLecturerAvailability,
   fetchLecturers,
   fetchOfficeHours,
   getAuthorizedDownloadUrl,
@@ -73,6 +76,8 @@ export default function ScheduleEmailPanel({
   const [apptReason, setApptReason] = useState("");
   const [bookingBusy, setBookingBusy] = useState(false);
   const [polishingReason, setPolishingReason] = useState(false);
+  const [teachingSlots, setTeachingSlots] = useState<TeachingSlotItem[]>([]);
+  const [suggestedSlots, setSuggestedSlots] = useState<SuggestedSlotItem[]>([]);
 
   const [inbox, setInbox] = useState<EmailInboxItem[]>([]);
   const [emailLogs, setEmailLogs] = useState<EmailLogItem[]>([]);
@@ -127,6 +132,19 @@ export default function ScheduleEmailPanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter, activeUser.id]);
+
+  useEffect(() => {
+    if (!lecturerName) return;
+    fetchLecturerAvailability(lecturerName)
+      .then((res) => {
+        setTeachingSlots(res.teaching_schedule);
+        setSuggestedSlots(res.suggested_slots);
+      })
+      .catch(() => {
+        setTeachingSlots([]);
+        setSuggestedSlots([]);
+      });
+  }, [lecturerName, appointments.length]);
 
   const handlePolishReason = async () => {
     if (!apptReason.trim()) return;
@@ -264,7 +282,7 @@ export default function ScheduleEmailPanel({
     <div className="space-y-4 overflow-x-hidden pb-6">
       {feedback && (
         <div
-          className={`rounded-xl border px-4 py-3 text-xs font-medium ${
+          className={`whitespace-pre-line rounded-xl border px-4 py-3 text-xs font-medium ${
             feedback.type === "ok"
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
               : "border-[#E5B4A8] bg-[#FDF1EE] text-[#9B2C18]"
@@ -516,14 +534,47 @@ export default function ScheduleEmailPanel({
                     const matchedSlots = officeHours.filter(
                       (s) => s.lecturer_name.toLowerCase() === lecturerName.toLowerCase()
                     );
-                    if (matchedSlots.length === 0) return null;
                     return (
-                      <p className="mt-1.5 text-[11px] text-[#6B6560]">
-                        Khung giờ tiếp sinh viên gợi ý:{" "}
-                        {matchedSlots
-                          .map((s) => `${s.day_name} (${s.start_time}–${s.end_time})`)
-                          .join(", ")}
-                      </p>
+                      <div className="mt-2 space-y-1.5 rounded-xl border border-[#ECE6DE] bg-[#FAF8F5] p-2.5 text-[11px] text-[#5E5853]">
+                        {matchedSlots.length > 0 && (
+                          <p>
+                            <span className="font-semibold text-[#221B1D]">Giờ tiếp SV gợi ý:</span>{" "}
+                            {matchedSlots
+                              .map((s) => `${s.day_name} (${s.start_time}–${s.end_time})`)
+                              .join(", ")}
+                          </p>
+                        )}
+                        {teachingSlots.length > 0 && (
+                          <p>
+                            <span className="font-semibold text-[#9B2C18]">Giờ giảng dạy (bận):</span>{" "}
+                            {teachingSlots
+                              .map((t) => `${t.day_name} (${t.start_time}–${t.end_time})`)
+                              .join(", ")}
+                          </p>
+                        )}
+                        {suggestedSlots.length > 0 && (
+                          <div className="pt-0.5">
+                            <p className="mb-1 font-semibold text-[#221B1D]">
+                              Gợi ý khung giờ trống gần nhất (chạm để điền):
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {suggestedSlots.slice(0, 3).map((sg) => (
+                                <button
+                                  key={`${sg.date}_${sg.time_slot}`}
+                                  type="button"
+                                  onClick={() => {
+                                    setApptDate(sg.date);
+                                    setApptTime(sg.time_slot);
+                                  }}
+                                  className="rounded-lg border border-[#DCD6CE] bg-white px-2 py-1 text-[11px] font-medium text-[#221B1D] transition hover:border-[#C85A32] hover:text-[#C85A32]"
+                                >
+                                  {sg.day_name} ({sg.date}) • {sg.time_slot}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     );
                   })()}
                 </div>

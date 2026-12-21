@@ -35,10 +35,12 @@ from app.db import (
     get_appointment_by_id,
     get_chat_messages,
     get_database_backend_info,
+    get_lecturer_teaching_schedule,
     get_rag_document_by_id,
     get_sync_state,
     get_user_by_id,
     init_db,
+    is_meaningful_appointment_reason,
     list_appointments,
     list_chat_sessions,
     list_email_logs,
@@ -49,6 +51,7 @@ from app.db import (
     review_appointment,
     set_chat_session_pinned,
     set_sync_state,
+    suggest_available_slots,
     sync_existing_rag_docs_from_disk,
     verify_and_reset_password,
 )
@@ -530,6 +533,20 @@ def get_office_hours_endpoint(
     return {"items": list_office_hours(lecturer_name)}
 
 
+@app.get("/api/lecturers/availability")
+def get_lecturer_availability_endpoint(
+    lecturer_name: str = Query(..., min_length=2),
+    prefer_date: str | None = None,
+    _: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> dict[str, Any]:
+    """Lấy lịch tiếp sinh viên, lịch giảng dạy (khung giờ bận) và 4 khung giờ trống gần nhất của giảng viên."""
+    return {
+        "office_hours": list_office_hours(lecturer_name),
+        "teaching_schedule": get_lecturer_teaching_schedule(lecturer_name),
+        "suggested_slots": suggest_available_slots(lecturer_name, prefer_date=prefer_date, limit=4),
+    }
+
+
 @app.get("/api/appointments")
 def get_appointments_endpoint(
     lecturer_name: str | None = None,
@@ -569,6 +586,12 @@ def create_appointment_endpoint(
     payload: AppointmentCreateRequest,
     current_user: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
 ) -> dict[str, Any]:
+    if not is_meaningful_appointment_reason(payload.reason):
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng bổ sung rõ lý do hoặc nội dung cụ thể muốn trao đổi với giảng viên trước khi đặt lịch hẹn.",
+        )
+
     # Nếu là sinh viên, bắt buộc dùng đúng họ tên / MSSV / email của tài khoản đang đăng nhập
     is_student = current_user["role"] == "student"
     final_reason = (
