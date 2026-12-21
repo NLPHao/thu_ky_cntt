@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     # Email Tool (Google App Password - tùy chọn)
     email_address: str = ""
     email_app_password: str = ""
+    # Mặc định False khi chạy thử nghiệm để email thông báo cho giảng viên chuyển về hộp thư hệ thống,
+    # tránh gửi nhầm vào email công vụ @ntu.edu.vn thật của các thầy cô khi sinh viên đang test.
+    allow_external_faculty_emails: bool = False
 
     # Tự động cào thông báo Khoa CNTT định kỳ (giờ, đặt 0 để tắt)
     auto_crawl_interval_hours: int = 12

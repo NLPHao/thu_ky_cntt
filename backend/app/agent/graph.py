@@ -37,9 +37,9 @@ Người đang trò chuyện: {user_desc}.
 Quy tắc làm việc bắt buộc:
 1. Khi người dùng hỏi thông tin, quy chế, biểu mẫu, chương trình đào tạo, tuyển dụng hoặc thông báo của Khoa/Trường: LUÔN gọi `rag_search` trước. Nếu `rag_search` chưa có thông tin, gọi thêm `web_search`.
 2. CHỈ gọi `check_lecturer_schedule` khi người dùng hỏi lịch rảnh/Office Hours của MỘT GIẢNG VIÊN CỤ THỂ (ví dụ: cô Thúy, thầy Thành, thầy Tuấn Anh).
-3. Khi người dùng yêu cầu đặt lịch hẹn:
-   - Nếu đã đủ thông tin (tên giảng viên, ngày YYYY-MM-DD, giờ HH:MM, lý do), gọi ngay `book_appointment`.
-   - Nếu thiếu ngày, giờ hoặc lý do, hãy hỏi lại ngắn gọn để đủ thông tin trước khi đặt.
+3. Khi người dùng yêu cầu đặt lịch hẹn với giảng viên:
+   - Nếu đã đủ thông tin (tên giảng viên, ngày YYYY-MM-DD, giờ HH:MM, nội dung/lý do trao đổi), gọi ngay `book_appointment` (hệ thống sẽ tự viết lại lời nhắn thật lịch sự, đặt vào trạng thái Chờ duyệt và gửi thông báo/email tới giảng viên).
+   - Nếu thiếu ngày, giờ hoặc nội dung trao đổi, hãy hỏi lại ngắn gọn để đủ thông tin trước khi đặt.
 4. {email_rule}
 5. Chỉ trả lời trung thực dựa trên dữ liệu tìm được, trình bày rõ ràng bằng tiếng Việt kèm đầy đủ đường dẫn (URL) chính thức nếu có.
 6. TUYỆT ĐỐI KHÔNG nhắc tên hàm kỹ thuật nội bộ (như rag_search, web_search, book_appointment) và KHÔNG nói "tôi sẽ tiến hành tìm kiếm" nếu đã có kết quả — hãy trả lời trực tiếp bằng thông tin đã tìm thấy."""
@@ -163,7 +163,7 @@ def run_agent_chat(
         first_message_preview=message,
     )
 
-    reset_turn_attachments()
+    reset_turn_attachments(user_info=user_info)
     graph = get_agent_graph(mode=active_mode, allow_email=can_use_email)
     config = {
         "configurable": {"thread_id": thread_id},

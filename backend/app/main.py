@@ -16,7 +16,13 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from app.agent import find_downloadable_file, run_agent_chat
-from app.agent.tools import read_inbox_emails, send_smtp_email
+from app.agent.tools import (
+    notify_lecturer_new_appointment,
+    notify_student_appointment_reviewed,
+    polish_appointment_reason,
+    read_inbox_emails,
+    send_smtp_email,
+)
 from app.config import settings
 from app.db import (
     authenticate_user,
@@ -231,6 +237,12 @@ class AppointmentCreateRequest(BaseModel):
     date: str
     time_slot: str
     reason: str
+    auto_polish: bool = True
+
+
+class AppointmentPolishRequest(BaseModel):
+    reason: str = Field(..., min_length=2)
+    lecturer_name: str = ""
 
 
 class AppointmentReviewRequest(BaseModel):
@@ -538,6 +550,20 @@ def get_appointments_endpoint(
     return {"items": list_appointments(lecturer_name=scoped_lecturer, status=status)}
 
 
+@app.post("/api/appointments/polish-reason")
+def polish_appointment_reason_endpoint(
+    payload: AppointmentPolishRequest,
+    _: dict[str, Any] = Depends(require_roles("student", "lecturer", "admin")),
+) -> dict[str, Any]:
+    """Viết lại nội dung xin hẹn gặp giảng viên sao cho trang trọng, lễ phép và lịch sự."""
+    polished = polish_appointment_reason(
+        raw_reason=payload.reason,
+        lecturer_name=payload.lecturer_name,
+        force=True,
+    )
+    return {"original": payload.reason, "polished": polished}
+
+
 @app.post("/api/appointments")
 def create_appointment_endpoint(
     payload: AppointmentCreateRequest,
@@ -545,20 +571,28 @@ def create_appointment_endpoint(
 ) -> dict[str, Any]:
     # Nếu là sinh viên, bắt buộc dùng đúng họ tên / MSSV / email của tài khoản đang đăng nhập
     is_student = current_user["role"] == "student"
+    final_reason = (
+        polish_appointment_reason(payload.reason, lecturer_name=payload.lecturer_name, force=False)
+        if payload.auto_polish
+        else payload.reason.strip()
+    )
     try:
         record = create_appointment(
             student_name=current_user["full_name"] if is_student else payload.student_name,
             lecturer_name=payload.lecturer_name,
             date_str=payload.date,
             time_slot=payload.time_slot,
-            reason=payload.reason,
+            reason=final_reason,
             student_id=current_user["student_id"] if is_student else payload.student_id,
             student_email=current_user["email"] if is_student else payload.student_email,
             student_user_id=current_user["id"] if is_student else None,
         )
-        return {"item": record}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    email_info = notify_lecturer_new_appointment(record)
+    record["notification_status"] = email_info.get("status", "simulated")
+    return {"item": record}
 
 
 @app.post("/api/appointments/{appointment_id}/review")
@@ -581,6 +615,8 @@ def review_appointment_endpoint(
         decision=payload.decision,
         lecturer_note=payload.lecturer_note,
     )
+    if updated is not None:
+        notify_student_appointment_reviewed(updated)
     return {"item": updated}
 
 
@@ -592,6 +628,11 @@ def download_appointment_ics_endpoint(
     appt = get_appointment_by_id(appointment_id)
     if appt is None:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy lịch hẹn #{appointment_id}.")
+    if appt["status"] != "Approved":
+        raise HTTPException(
+            status_code=400,
+            detail="Lịch hẹn đang chờ giảng viên phê duyệt nên chưa thể xuất tệp lịch.",
+        )
     if current_user["role"] == "student":
         owns = (
             appt.get("student_user_id") == current_user["id"]

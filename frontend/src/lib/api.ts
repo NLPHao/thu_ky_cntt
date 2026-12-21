@@ -305,8 +305,19 @@ export const createAppointment = (payload: {
   date: string;
   time_slot: string;
   reason: string;
+  auto_polish?: boolean;
 }) =>
-  apiFetch<{ item: AppointmentItem }>("/api/appointments", {
+  apiFetch<{ item: AppointmentItem & { notification_status?: string } }>("/api/appointments", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+export const polishAppointmentReasonApi = (payload: {
+  reason: string;
+  lecturer_name?: string;
+}) =>
+  apiFetch<{ original: string; polished: string }>("/api/appointments/polish-reason", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import {
+  Bell,
   Calendar,
   CalendarPlus,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Mail,
   RefreshCw,
   Send,
+  Sparkles,
   XCircle,
 } from "lucide-react";
 
@@ -35,6 +37,7 @@ import {
   fetchLecturers,
   fetchOfficeHours,
   getAuthorizedDownloadUrl,
+  polishAppointmentReasonApi,
   reviewAppointment,
   sendEmailApi,
 } from "@/lib/api";
@@ -69,6 +72,7 @@ export default function ScheduleEmailPanel({
   const [apptTime, setApptTime] = useState("15:00");
   const [apptReason, setApptReason] = useState("");
   const [bookingBusy, setBookingBusy] = useState(false);
+  const [polishingReason, setPolishingReason] = useState(false);
 
   const [inbox, setInbox] = useState<EmailInboxItem[]>([]);
   const [emailLogs, setEmailLogs] = useState<EmailLogItem[]>([]);
@@ -124,6 +128,26 @@ export default function ScheduleEmailPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter, activeUser.id]);
 
+  const handlePolishReason = async () => {
+    if (!apptReason.trim()) return;
+    setPolishingReason(true);
+    setFeedback(null);
+    try {
+      const res = await polishAppointmentReasonApi({
+        reason: apptReason.trim(),
+        lecturer_name: lecturerName,
+      });
+      setApptReason(res.polished);
+    } catch (err) {
+      setFeedback({
+        type: "err",
+        text: err instanceof Error ? err.message : "Không thể viết lại lời nhắn lúc này.",
+      });
+    } finally {
+      setPolishingReason(false);
+    }
+  };
+
   const handleBook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!apptReason.trim()) return;
@@ -136,14 +160,12 @@ export default function ScheduleEmailPanel({
         date: apptDate,
         time_slot: apptTime,
         reason: apptReason.trim(),
+        auto_polish: true,
       });
       setApptReason("");
       setFeedback({
         type: "ok",
-        text:
-          res.item.status === "Approved"
-            ? `Đã tạo lịch hẹn #${res.item.id} — Tự động xác nhận theo khung giờ tiếp sinh viên cố định.`
-            : `Đã tạo lịch hẹn #${res.item.id} — Trạng thái đang chờ phê duyệt.`,
+        text: `Đã gửi yêu cầu lịch hẹn #${res.item.id} (Trạng thái: Chờ phê duyệt) và gửi thông báo kèm email tới giảng viên ${res.item.lecturer_name}. Lời nhắn đã gửi: "${res.item.reason}"`,
       });
       await loadSchedule(statusFilter);
       onAppointmentsUpdated?.();
@@ -170,9 +192,10 @@ export default function ScheduleEmailPanel({
       });
       setFeedback({
         type: "ok",
-        text: `Đã cập nhật lịch hẹn #${id} sang trạng thái ${
-          decision === "Approved" ? "Đã duyệt" : "Từ chối"
-        }.`,
+        text:
+          decision === "Approved"
+            ? `Đã phê duyệt và chính thức xác nhận lên lịch hẹn #${id} (đã gửi thông báo cho sinh viên).`
+            : `Đã từ chối yêu cầu lịch hẹn #${id} (đã gửi thông báo phản hồi cho sinh viên).`,
       });
       await loadSchedule(statusFilter);
       onAppointmentsUpdated?.();
@@ -266,15 +289,38 @@ export default function ScheduleEmailPanel({
         </TabsList>
 
         <TabsContent value="appointments" className="space-y-4">
+          {/* Thông báo nổi bật cho Giảng viên / Quản trị Khoa khi có yêu cầu lịch hẹn mới chờ duyệt */}
+          {!isStudent && appointments.some((a) => a.status === "Pending") && (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2.5">
+                <Bell className="h-4 w-4 shrink-0 text-[#C85A32]" />
+                <span>
+                  <strong>Thông báo lịch hẹn mới:</strong> Hiện có{" "}
+                  <strong>{appointments.filter((a) => a.status === "Pending").length}</strong> yêu cầu đặt
+                  lịch từ sinh viên đang chờ phê duyệt để chính thức lên lịch.
+                </span>
+              </div>
+              {statusFilter !== "Pending" && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter("Pending")}
+                  className="min-h-[36px] shrink-0 rounded-lg bg-[#221B1D] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#352C2F]"
+                >
+                  Xem yêu cầu chờ duyệt
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Lịch tiếp sinh viên cố định tại Tầng 7 Nhà Đa năng (NDN.701 - NDN.714) */}
           <Card className="border-[#E6E0D8] bg-white p-4">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-[#221B1D]">
-                  Lịch tiếp sinh viên cố định — Tầng 7 Nhà Đa năng (NDN.701 – NDN.714)
+                  Lịch tiếp sinh viên dự kiến — Tầng 7 Nhà Đa năng (NDN.701 – NDN.714)
                 </h3>
                 <p className="mt-0.5 text-xs text-[#6B6560]">
-                  Văn phòng Khoa tại phòng NDN.701. Chạm vào thẻ giảng viên để chọn nhanh vào biểu mẫu đặt lịch bên dưới.
+                  Văn phòng Khoa tại phòng NDN.701. Mọi yêu cầu đặt lịch đều gửi thông báo tới giảng viên và chỉ lên lịch chính thức khi giảng viên phê duyệt.
                 </p>
               </div>
               <Input
@@ -390,7 +436,7 @@ export default function ScheduleEmailPanel({
                               </p>
                             </div>
 
-                            {/* Bên phải: Danh sách khung giờ tiếp trực tiếp tự động duyệt */}
+                            {/* Bên phải: Danh sách khung giờ tiếp sinh viên gợi ý */}
                             <div className="flex shrink-0 flex-col items-end gap-1.5">
                               {group.slots.map((slot) => (
                                 <button
@@ -473,7 +519,7 @@ export default function ScheduleEmailPanel({
                     if (matchedSlots.length === 0) return null;
                     return (
                       <p className="mt-1.5 text-[11px] text-[#6B6560]">
-                        Giờ tự động duyệt:{" "}
+                        Khung giờ tiếp sinh viên gợi ý:{" "}
                         {matchedSlots
                           .map((s) => `${s.day_name} (${s.start_time}–${s.end_time})`)
                           .join(", ")}
@@ -502,14 +548,29 @@ export default function ScheduleEmailPanel({
                   </div>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[#352F2C]">
-                    Nội dung trao đổi
-                  </label>
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-[#352F2C]">
+                      Nội dung trao đổi
+                    </label>
+                    <button
+                      type="button"
+                      disabled={polishingReason || !apptReason.trim()}
+                      onClick={handlePolishReason}
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded-lg bg-[#FAF5EF] px-2.5 py-1 text-[11px] font-semibold text-[#B44327] ring-1 ring-[#E6D6C8] transition hover:bg-[#F3E9DD] disabled:opacity-50"
+                    >
+                      {polishingReason ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      Viết lời nhắn lịch sự
+                    </button>
+                  </div>
                   <Textarea
                     value={apptReason}
                     onChange={(e) => setApptReason(e.target.value)}
-                    placeholder="VD: Trao đổi về tiến độ đồ án chuyên ngành..."
-                    className="min-h-[80px] rounded-xl border-[#DCD6CE] text-sm"
+                    placeholder="VD: trao đổi về đề tài A (hệ thống sẽ tự viết lại lịch sự khi gửi giảng viên)..."
+                    className="min-h-[84px] rounded-xl border-[#DCD6CE] text-sm"
                   />
                 </div>
                 <Button

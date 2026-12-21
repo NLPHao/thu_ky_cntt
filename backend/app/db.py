@@ -215,8 +215,8 @@ def _appt_to_dict(a: Appointment) -> dict[str, Any]:
         "created_at": a.created_at,
         "updated_at": a.updated_at,
     }
-    item["google_calendar_url"] = build_google_calendar_url(item)
-    item["ics_url"] = f"/api/appointments/{item['id']}/ics"
+    item["google_calendar_url"] = build_google_calendar_url(item) if a.status == "Approved" else ""
+    item["ics_url"] = f"/api/appointments/{item['id']}/ics" if a.status == "Approved" else ""
     return item
 
 
@@ -696,10 +696,10 @@ def list_office_hours(lecturer_name: str | None = None) -> list[dict[str, Any]]:
     ]
 
 
-def is_within_office_hours(lecturer_name: str, date_str: str, time_slot: str) -> tuple[bool, str, str, int | None]:
+def is_within_office_hours(lecturer_name: str, date_str: str, time_slot: str) -> tuple[bool, str, str, int | None, str]:
     """
-    Kiểm tra ngày (YYYY-MM-DD) và giờ (HH:MM) có nằm trong khung Office Hours không.
-    Returns: (is_inside, room, canonical_lecturer_name, lecturer_user_id)
+    Kiểm tra ngày (YYYY-MM-DD) và giờ (HH:MM) có nằm trong khung Office Hours gợi ý của giảng viên không.
+    Returns: (is_inside, room, canonical_lecturer_name, lecturer_user_id, lecturer_email)
     """
     norm_date = normalize_date_str(date_str)
     norm_time = normalize_time_slot(time_slot)
@@ -708,10 +708,32 @@ def is_within_office_hours(lecturer_name: str, date_str: str, time_slot: str) ->
     slots = list_office_hours(lecturer_name)
     canonical = slots[0]["lecturer_name"] if slots else normalize_lecturer_name(lecturer_name)
     lecturer_uid = slots[0]["lecturer_id"] if slots else None
+    lecturer_email = str(slots[0]["lecturer_email"]) if slots else ""
+    default_room = str(slots[0]["room"]) if slots else "Tầng 7 Nhà Đa năng (NDN)"
+
+    if not lecturer_uid or not lecturer_email:
+        with get_session() as session:
+            u = session.scalar(
+                select(User).where(
+                    User.role == "lecturer",
+                    func.lower(User.full_name).like(f"%{canonical.lower()}%"),
+                )
+            )
+            if u is not None:
+                canonical = u.full_name
+                lecturer_uid = u.id
+                lecturer_email = u.email
+
     for slot in slots:
         if slot["day_of_week"] == dow and slot["start_time"] <= norm_time < slot["end_time"]:
-            return True, str(slot["room"]), str(slot["lecturer_name"]), slot["lecturer_id"]
-    return False, "", str(canonical), lecturer_uid
+            return (
+                True,
+                str(slot["room"]),
+                str(slot["lecturer_name"]),
+                slot["lecturer_id"],
+                str(slot["lecturer_email"]) or lecturer_email,
+            )
+    return False, default_room, str(canonical), lecturer_uid, lecturer_email
 
 
 def list_appointments(
@@ -766,7 +788,9 @@ def create_appointment(
 ) -> dict[str, Any]:
     norm_date = normalize_date_str(date_str)
     norm_time = normalize_time_slot(time_slot)
-    inside_oh, room, canonical_lecturer, lecturer_uid = is_within_office_hours(lecturer_name, norm_date, norm_time)
+    inside_oh, room, canonical_lecturer, lecturer_uid, lecturer_email = is_within_office_hours(
+        lecturer_name, norm_date, norm_time
+    )
 
     with get_session() as session:
         conflict = session.scalar(
@@ -783,8 +807,8 @@ def create_appointment(
                 f"đã có lịch hẹn #{conflict.id} ({conflict.status})."
             )
 
-        status = "Approved" if inside_oh else "Pending"
-        note = f"Tự động duyệt theo lịch Office Hours ({room})." if inside_oh else ""
+        # Mọi lịch hẹn sinh viên đặt đều vào trạng thái Chờ duyệt (Pending) cho tới khi giảng viên xác nhận
+        status = "Pending"
         now = _now_iso()
 
         appt = Appointment(
@@ -799,13 +823,16 @@ def create_appointment(
             reason=reason.strip(),
             status=status,
             is_office_hours=1 if inside_oh else 0,
-            lecturer_note=note,
+            lecturer_note="",
             created_at=now,
             updated_at=now,
         )
         session.add(appt)
         session.flush()
-        return _appt_to_dict(appt)
+        result = _appt_to_dict(appt)
+        result["lecturer_email"] = lecturer_email
+        result["room"] = room
+        return result
 
 
 def review_appointment(

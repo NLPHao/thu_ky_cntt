@@ -26,29 +26,35 @@ from langchain_core.tools import tool
 from app.config import settings
 from app.db import (
     create_appointment,
+    is_within_office_hours,
     list_appointments,
     list_email_logs,
     list_office_hours,
     log_email,
 )
+from app.llm import clean_model_output, get_ollama_llm
 from app.rag.vectorstore import search_documents_with_scores
 
 logger = logging.getLogger(__name__)
 
-# Lưu danh sách file nguồn và các công cụ bổ sung chạy ngầm trong lượt chat hiện tại
+# Lưu danh sách file nguồn, công cụ bổ sung và thông tin người dùng đang đăng nhập trong lượt chat
 _turn_attachments_var: contextvars.ContextVar[list[dict[str, str]]] = contextvars.ContextVar(
     "turn_attachments", default=[]
 )
 _turn_extra_tools_var: contextvars.ContextVar[list[str]] = contextvars.ContextVar(
     "turn_extra_tools", default=[]
 )
+_turn_user_var: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "turn_user", default=None
+)
 
 ATTACHMENT_MAX_SCORE_GAP = 0.06
 
 
-def reset_turn_attachments() -> None:
+def reset_turn_attachments(user_info: dict[str, Any] | None = None) -> None:
     _turn_attachments_var.set([])
     _turn_extra_tools_var.set([])
+    _turn_user_var.set(user_info)
 
 
 def get_turn_attachments() -> list[dict[str, str]]:
@@ -287,9 +293,9 @@ def check_lecturer_schedule(lecturer_name: str = "", date: str = "") -> str:
             f"{s['start_time']}–{s['end_time']} tại {s['room']}"
             for s in oh_list
         ]
-        parts.append("Lịch Office Hours cố định (đặt trong giờ này được tự động duyệt):\n" + "\n".join(oh_lines))
+        parts.append("Khung giờ tiếp sinh viên gợi ý của giảng viên (mọi lịch đặt đều cần giảng viên duyệt xác nhận):\n" + "\n".join(oh_lines))
     else:
-        parts.append(f"Chưa có thông tin Office Hours cho giảng viên '{lecturer_name}'.")
+        parts.append(f"Chưa có thông tin khung giờ tiếp sinh viên của giảng viên '{lecturer_name}'.")
 
     active_appts = [a for a in appts if a["status"] in {"Approved", "Pending"}]
     if active_appts:
@@ -305,59 +311,247 @@ def check_lecturer_schedule(lecturer_name: str = "", date: str = "") -> str:
     return "\n\n".join(parts)
 
 
+_POLITE_MARKERS = ("kính", "xin phép", "mong thầy", "mong cô", "trân trọng", "dạ thưa")
+
+
+def _fallback_polite_reason(raw_reason: str) -> str:
+    cleaned = " ".join(raw_reason.strip().split()).rstrip(".!;")
+    if not cleaned:
+        return "Em kính xin phép đặt lịch hẹn gặp Thầy/Cô để trao đổi về vấn đề học tập. Rất mong Thầy/Cô sắp xếp thời gian hỗ trợ em."
+    lowered_first = cleaned[0].lower() + cleaned[1:] if len(cleaned) > 1 else cleaned.lower()
+    if lowered_first.startswith(("em ", "xin ", "kính ")):
+        return f"{cleaned[0].upper() + cleaned[1:]}. Rất mong nhận được sự sắp xếp và hướng dẫn của Thầy/Cô."
+    return (
+        f"Em kính xin phép đặt lịch hẹn gặp Thầy/Cô để {lowered_first}. "
+        f"Rất mong Thầy/Cô xem xét và sắp xếp thời gian hướng dẫn giúp em."
+    )
+
+
+def polish_appointment_reason(
+    raw_reason: str,
+    lecturer_name: str = "",
+    force: bool = False,
+) -> str:
+    """
+    Dùng Local AI (qwen2.5:3b) viết lại lý do đặt lịch ngắn gọn của sinh viên
+    (ví dụ: 'trao đổi về đề tài A') thành lời nhắn trang trọng, lễ phép và lịch sự gửi tới giảng viên.
+    """
+    cleaned = " ".join((raw_reason or "").strip().split())
+    if not cleaned:
+        return _fallback_polite_reason("")
+
+    lower_txt = cleaned.lower()
+    if not force and len(cleaned) >= 70 and any(m in lower_txt for m in _POLITE_MARKERS):
+        return cleaned
+
+    try:
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        llm = get_ollama_llm(temperature=0.2)
+        lec_hint = f" (gửi tới Giảng viên {lecturer_name})" if lecturer_name else ""
+        resp = llm.invoke(
+            [
+                SystemMessage(
+                    content=(
+                        "Bạn là Thư ký ảo Khoa Công nghệ Thông tin - Trường Đại học Nha Trang. "
+                        "Nhiệm vụ: viết lại lý do xin đặt lịch hẹn của sinh viên thành một lời nhắn thật lịch sự, "
+                        "lễ phép, trang trọng và hợp lý để gửi tới giảng viên. "
+                        "Quy tắc bắt buộc:\n"
+                        "- Viết gọn trong 1 đến 2 câu hoàn chỉnh bằng tiếng Việt, xưng 'em', gọi 'Thầy/Cô'.\n"
+                        "- Giữ nguyên 100% chủ đề/ý chính của sinh viên, TUYỆT ĐỐI không tự bịa thêm tên đề tài, ngày giờ hay thông tin không có trong câu gốc.\n"
+                        "- CHỈ trả về đúng nội dung lời nhắn đã viết lại, không thêm lời dẫn, không đặt trong dấu ngoặc kép."
+                    )
+                ),
+                HumanMessage(content=f"Nội dung gốc sinh viên nhập{lec_hint}: {cleaned}"),
+            ]
+        )
+        rewritten = clean_model_output(str(resp.content or "")).strip().strip('"').strip("“”").strip()
+        if len(rewritten) >= 20:
+            return rewritten
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Không gọi được LLM để chau chuốt lý do hẹn, dùng mẫu lịch sự: %s", exc)
+
+    return _fallback_polite_reason(cleaned)
+
+
+def notify_lecturer_new_appointment(appt: dict[str, Any]) -> dict[str, Any]:
+    """
+    Gửi email thông báo yêu cầu đặt lịch hẹn mới (trạng thái Chờ duyệt) đến giảng viên.
+    Ở chế độ thử nghiệm mặc định (allow_external_faculty_emails=False), thư được chuyển tiếp an toàn
+    về hộp thư hệ thống để kiểm thử thực tế mà không làm phiền email công vụ @ntu.edu.vn thật của giảng viên.
+    """
+    inside_oh, room, canonical_lec, _, lecturer_email = is_within_office_hours(
+        appt["lecturer_name"], appt["date"], appt["time_slot"]
+    )
+    lecturer_email = appt.get("lecturer_email") or lecturer_email or ""
+    room_display = appt.get("room") or room or "Tầng 7 Nhà Đa năng (NDN)"
+    oh_label = (
+        "Nằm trong khung giờ tiếp sinh viên gợi ý"
+        if (appt.get("is_office_hours") or inside_oh)
+        else "Ngoài khung giờ tiếp sinh viên cố định"
+    )
+
+    mssv_str = f" (MSSV: {appt['student_id']})" if appt.get("student_id") else ""
+    sv_mail_str = f" — Email: {appt['student_email']}" if appt.get("student_email") else ""
+
+    subject = (
+        f"[Khoa CNTT - ĐH Nha Trang] Yêu cầu đặt lịch hẹn mới (#{appt['id']}) "
+        f"từ sinh viên {appt['student_name']}"
+    )
+
+    system_email, _ = _get_gmail_credentials()
+    deliver_direct = bool(settings.allow_external_faculty_emails and lecturer_email)
+    actual_recipient = lecturer_email if deliver_direct else (system_email or lecturer_email or "quantrikhoa@ntu.edu.vn")
+
+    routing_header = (
+        ""
+        if deliver_direct
+        else f"[Chế độ kiểm thử an toàn — Thư thông báo dành cho Giảng viên {canonical_lec} ({lecturer_email or 'Khoa CNTT'})]\n\n"
+    )
+
+    body = (
+        f"{routing_header}"
+        f"Kính gửi Giảng viên {canonical_lec},\n\n"
+        f"Hệ thống Thư ký ảo Khoa Công nghệ Thông tin (Trường Đại học Nha Trang) trân trọng thông báo "
+        f"Thầy/Cô vừa nhận được một yêu cầu đăng ký lịch hẹn mới đang chờ phê duyệt:\n\n"
+        f"- Mã lịch hẹn: #{appt['id']} (Trạng thái: Chờ phê duyệt)\n"
+        f"- Sinh viên đăng ký: {appt['student_name']}{mssv_str}{sv_mail_str}\n"
+        f"- Thời gian đề xuất: Ngày {appt['date']} lúc {appt['time_slot']} ({oh_label})\n"
+        f"- Địa điểm dự kiến: {room_display}\n"
+        f"- Nội dung sinh viên kính gửi Thầy/Cô:\n"
+        f"  \"{appt['reason']}\"\n\n"
+        f"Kính mời Thầy/Cô đăng nhập hệ thống Thư ký ảo Khoa CNTT (mục Quản lý lịch hẹn) để xem xét "
+        f"và bấm Phê duyệt hoặc Từ chối. Lịch hẹn sẽ chỉ chính thức được xác nhận sau khi Thầy/Cô phê duyệt.\n\n"
+        f"Trân trọng,\n"
+        f"Thư ký ảo Khoa Công nghệ Thông tin — Trường Đại học Nha Trang"
+    )
+
+    try:
+        return send_smtp_email(recipient=actual_recipient, subject=subject, body=body)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Không gửi được email thông báo lịch hẹn mới qua SMTP: %s", exc)
+        return log_email("outbound", actual_recipient, subject, body, status="pending_review")
+
+
+def notify_student_appointment_reviewed(appt: dict[str, Any]) -> dict[str, Any] | None:
+    """Gửi email thông báo cho sinh viên ngay khi giảng viên bấm Phê duyệt (lên lịch chính thức) hoặc Từ chối."""
+    student_email = (appt.get("student_email") or "").strip().lower()
+    system_email, _ = _get_gmail_credentials()
+    if not student_email and not system_email:
+        return None
+
+    is_demo_fake_student = student_email == "an.nv.65cntt@ntu.edu.vn"
+    deliver_to_student = bool(
+        student_email
+        and not is_demo_fake_student
+        and (settings.allow_external_faculty_emails or student_email == "hao.nlp.65cntt@ntu.edu.vn")
+    )
+    actual_recipient = student_email if deliver_to_student else (system_email or student_email)
+    if not actual_recipient:
+        return None
+
+    approved = appt.get("status") == "Approved"
+    decision_vi = "ĐÃ ĐƯỢC PHÊ DUYỆT (CHÍNH THỨC LÊN LỊCH)" if approved else "CHƯA ĐƯỢC PHÊ DUYỆT (TỪ CHỐI)"
+    subject = (
+        f"[Khoa CNTT - ĐH Nha Trang] Lịch hẹn #{appt['id']} với GV {appt['lecturer_name']} "
+        f"{'đã được phê duyệt' if approved else 'bị từ chối'}"
+    )
+    routing_header = (
+        ""
+        if deliver_to_student
+        else f"[Chế độ kiểm thử — Thư thông báo kết quả gửi tới sinh viên {appt['student_name']} ({student_email or 'chưa rõ email'})]\n\n"
+    )
+    cal_line = (
+        f"\n- Lưu ngay vào Google Calendar: {appt['google_calendar_url']}\n"
+        if approved and appt.get("google_calendar_url")
+        else ""
+    )
+    note_line = f"- Phản hồi của Giảng viên: {appt['lecturer_note']}\n" if appt.get("lecturer_note") else ""
+
+    body = (
+        f"{routing_header}"
+        f"Xin chào {appt['student_name']},\n\n"
+        f"Yêu cầu đặt lịch hẹn #{appt['id']} của bạn với Giảng viên {appt['lecturer_name']} vừa được cập nhật kết quả:\n\n"
+        f"- Kết quả: {decision_vi}\n"
+        f"- Thời gian: Ngày {appt['date']} lúc {appt['time_slot']}\n"
+        f"- Nội dung hẹn: {appt['reason']}\n"
+        f"{note_line}{cal_line}\n"
+        f"Trân trọng,\n"
+        f"Thư ký ảo Khoa Công nghệ Thông tin — Trường Đại học Nha Trang"
+    )
+    try:
+        return send_smtp_email(recipient=actual_recipient, subject=subject, body=body)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Không gửi được email báo kết quả duyệt lịch: %s", exc)
+        return log_email("outbound", actual_recipient, subject, body, status="pending_review")
+
+
 @tool
 def book_appointment(
     lecturer_name: str,
     date: str,
     time_slot: str,
     reason: str,
-    student_name: str = "Sinh viên Khoa CNTT",
+    student_name: str = "",
     student_id: str = "",
     student_email: str = "",
 ) -> str:
     """
-    Đặt lịch hẹn gặp giảng viên Khoa CNTT.
+    Đặt yêu cầu lịch hẹn gặp giảng viên Khoa CNTT.
     Tham số:
     - lecturer_name: Tên giảng viên (ví dụ: Bùi Chí Thành, Phạm Thị Thu Thúy)
-    - date: Ngày hẹn định dạng YYYY-MM-DD (ví dụ: 2026-12-15)
+    - date: Ngày hẹn định dạng YYYY-MM-DD (ví dụ: 2026-12-24)
     - time_slot: Giờ hẹn định dạng HH:MM (ví dụ: 09:00, 14:00)
-    - reason: Lý do cuộc hẹn
-    - student_name: Tên sinh viên đặt lịch
-    Nếu trùng giờ Office Hours cố định của giảng viên, lịch được tự động duyệt (Approved).
-    Nếu ngoài giờ Office Hours, lịch có trạng thái Pending chờ Giảng viên phê duyệt (HITL).
+    - reason: Nội dung/lý do sinh viên muốn trao đổi (hệ thống sẽ tự chau chuốt lại thật lịch sự trước khi gửi giảng viên)
+    - student_name: Tên sinh viên đặt lịch (tự động lấy theo tài khoản đang đăng nhập nếu để trống)
+    Mọi lịch hẹn đều được đưa vào trạng thái Chờ duyệt (Pending) và tự động gửi thông báo kèm email đến giảng viên;
+    khi nào giảng viên phê duyệt thì lịch hẹn mới chính thức được xác nhận lên lịch.
     """
+    active_user = _turn_user_var.get()
+    is_logged_student = bool(active_user and active_user.get("role") == "student")
+
+    resolved_name = (
+        active_user["full_name"]
+        if is_logged_student
+        else (student_name.strip() or (active_user["full_name"] if active_user else "Sinh viên Khoa CNTT"))
+    )
+    resolved_sid = active_user["student_id"] if is_logged_student else student_id.strip()
+    resolved_email = active_user["email"] if is_logged_student else student_email.strip()
+    resolved_uid = active_user["id"] if is_logged_student else None
+
+    polite_reason = polish_appointment_reason(reason, lecturer_name=lecturer_name, force=False)
+
     try:
         record = create_appointment(
-            student_name=student_name,
+            student_name=resolved_name,
             lecturer_name=lecturer_name,
             date_str=date,
             time_slot=time_slot,
-            reason=reason,
-            student_id=student_id,
-            student_email=student_email,
+            reason=polite_reason,
+            student_id=resolved_sid,
+            student_email=resolved_email,
+            student_user_id=resolved_uid,
         )
     except ValueError as exc:
         return f"Không thể đặt lịch: {exc}"
     except Exception as exc:  # noqa: BLE001
         return f"Lỗi khi lưu lịch hẹn: {exc}"
 
-    status_vi = (
-        "ĐÃ TỰ ĐỘNG DUYỆT (Approved) vì nằm trong khung giờ Office Hours cố định"
-        if record["status"] == "Approved"
-        else "ĐANG CHỜ DUYỆT (Pending) — cần Giảng viên xác nhận trong tab Quản lý lịch hẹn"
+    mail_rec = notify_lecturer_new_appointment(record)
+    mail_note = (
+        "Đã gửi thông báo trên hệ thống và gửi email thông báo tới Giảng viên."
+        if mail_rec.get("status") == "sent"
+        else "Đã gửi thông báo chờ duyệt trên hệ thống và ghi nhận thư thông báo cho Giảng viên."
     )
-    cal_line = (
-        f"\n- Thêm vào Google Calendar: {record['google_calendar_url']}"
-        if record["status"] == "Approved" and record.get("google_calendar_url")
-        else ""
-    )
+
     return (
-        f"Đã ghi nhận lịch hẹn #{record['id']}:\n"
+        f"Đã tạo yêu cầu lịch hẹn #{record['id']} (Trạng thái: ĐANG CHỜ GIẢNG VIÊN PHÊ DUYỆT):\n"
         f"- Giảng viên: {record['lecturer_name']}\n"
         f"- Sinh viên : {record['student_name']}\n"
-        f"- Thời gian : {record['date']} lúc {record['time_slot']}\n"
-        f"- Lý do     : {record['reason']}\n"
-        f"- Trạng thái: {status_vi}{cal_line}"
+        f"- Thời gian đề xuất: {record['date']} lúc {record['time_slot']}\n"
+        f"- Địa điểm dự kiến: {record.get('room', 'Tầng 7 Nhà Đa năng')}\n"
+        f"- Lời nhắn lịch sự đã gửi tới Giảng viên: \"{record['reason']}\"\n"
+        f"- Thông báo: {mail_note} Khi nào Giảng viên bấm Phê duyệt, lịch hẹn sẽ chính thức được xác nhận lên lịch."
     )
 
 
