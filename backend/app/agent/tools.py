@@ -117,39 +117,99 @@ def _register_attachment(filename: str) -> None:
         )
 
 
+_LECTURER_QUERY_RE = re.compile(
+    r"(giảng\s*viên|nhân\s*sự|trưởng\s*khoa|phó\s*trưởng\s*khoa|chủ\s*nhiệm|bộ\s*môn|chuyên\s*ngành|thầy|cô|email\s+của)",
+    re.IGNORECASE,
+)
+
+
+def _search_live_lecturers_page(query: str) -> list[dict[str, str]]:
+    """Tra cứu trực tiếp trang https://khoacntt.ntu.edu.vn/giang-vien khi hỏi về giảng viên/nhân sự Khoa."""
+    try:
+        import httpx
+        from app.rag.crawler import LECTURERS_URL, parse_lecturers_html
+
+        resp = httpx.get(LECTURERS_URL, follow_redirects=True, timeout=10.0)
+        if resp.status_code != 200:
+            return []
+        personnel = parse_lecturers_html(resp.text, base_url=str(resp.url))
+        q_lower = query.lower()
+        q_tokens = [tok for tok in re.split(r"\W+", q_lower) if len(tok) >= 2]
+
+        matched: list[tuple[int, dict[str, Any]]] = []
+        for p in personnel:
+            haystack = f"{p['full_name']} {p['position']} {p['specialty']} {p['email']}".lower()
+            score = sum(2 if tok in p["full_name"].lower() else 1 for tok in q_tokens if tok in haystack)
+            if score > 0:
+                matched.append((score, p))
+
+        matched.sort(key=lambda x: x[0], reverse=True)
+        chosen = [p for _, p in matched[:6]] if matched else personnel[:8]
+        summary = "; ".join(
+            f"{p['full_name']} ({p['position']} — Chuyên ngành: {p['specialty']} — Email: {p['email']})"
+            for p in chosen
+        )
+        return [
+            {
+                "title": "Danh sách Giảng viên & Nhân sự Khoa CNTT - ĐH Nha Trang",
+                "href": LECTURERS_URL,
+                "body": summary,
+            }
+        ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _perform_ntu_web_search(query: str) -> str:
-    """Thực thi tìm kiếm thật trên cổng chính thức ntu.edu.vn (ưu tiên Bing/Google/Yahoo trả link https thật)."""
+    """Thực thi tìm kiếm thật trên cổng khoacntt.ntu.edu.vn (bao gồm /giang-vien) và ntu.edu.vn."""
+    results: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+
+    is_lecturer_query = bool(_LECTURER_QUERY_RE.search(query))
+    if is_lecturer_query:
+        for item in _search_live_lecturers_page(query):
+            seen_urls.add(item["href"])
+            results.append(item)
+
     try:
         from ddgs import DDGS
 
-        scoped_query = f"{query} site:ntu.edu.vn"
-        results: list[dict[str, Any]] = []
-        for backend_name in ("bing", "google", "yahoo"):
-            try:
-                with DDGS() as ddgs:
-                    candidates = list(ddgs.text(scoped_query, max_results=5, backend=backend_name))
-                valid = [
-                    item
-                    for item in candidates
-                    if str(item.get("href", "")).startswith(("http://", "https://"))
-                ]
-                if valid:
-                    results = valid
-                    break
-            except Exception:  # noqa: BLE001
-                continue
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Web search không khả dụng (có thể đang offline): %s", exc)
-        return (
-            "Hiện tại không thể tìm kiếm trực tuyến (có thể máy đang mất kết nối Internet). "
-            "Hệ thống chỉ có thể trả lời từ kho tài liệu cục bộ đã nạp sẵn."
+        scoped_queries = (
+            [f"{query} site:khoacntt.ntu.edu.vn", f"{query} site:ntu.edu.vn"]
+            if is_lecturer_query
+            else [f"{query} site:ntu.edu.vn"]
         )
+        for scoped_query in scoped_queries:
+            found_for_scope = False
+            for backend_name in ("bing", "google", "yahoo"):
+                try:
+                    with DDGS() as ddgs:
+                        candidates = list(ddgs.text(scoped_query, max_results=5, backend=backend_name))
+                    for item in candidates:
+                        href = str(item.get("href", "")).strip()
+                        if href.startswith(("http://", "https://")) and href not in seen_urls:
+                            seen_urls.add(href)
+                            results.append(item)
+                            found_for_scope = True
+                    if found_for_scope:
+                        break
+                except Exception:  # noqa: BLE001
+                    continue
+            if len(results) >= 5:
+                break
+    except Exception as exc:  # noqa: BLE001
+        if not results:
+            logger.warning("Web search không khả dụng (có thể đang offline): %s", exc)
+            return (
+                "Hiện tại không thể tìm kiếm trực tuyến (có thể máy đang mất kết nối Internet). "
+                "Hệ thống chỉ có thể trả lời từ kho tài liệu cục bộ đã nạp sẵn."
+            )
 
     if not results:
-        return f"Không tìm thấy kết quả công khai trên ntu.edu.vn cho từ khóa: '{query}'."
+        return f"Không tìm thấy kết quả công khai trên khoacntt.ntu.edu.vn / ntu.edu.vn cho từ khóa: '{query}'."
 
     lines: list[str] = []
-    for idx, item in enumerate(results, start=1):
+    for idx, item in enumerate(results[:6], start=1):
         title = str(item.get("title") or "Tài liệu ĐH Nha Trang").strip()
         href = str(item.get("href") or "").strip()
         body = str(item.get("body") or "").strip()
@@ -201,8 +261,8 @@ def rag_search(query: str) -> str:
 @tool
 def web_search(query: str) -> str:
     """
-    Tìm kiếm tin tức hoặc tài liệu mới trực tiếp trên website chính thức của Trường Đại học Nha Trang
-    (ntu.edu.vn và khoacntt.ntu.edu.vn).
+    Tìm kiếm tin tức, danh sách giảng viên hoặc tài liệu mới trực tiếp trên website chính thức
+    của Khoa CNTT và Trường Đại học Nha Trang (khoacntt.ntu.edu.vn, khoacntt.ntu.edu.vn/giang-vien, ntu.edu.vn).
     """
     return _perform_ntu_web_search(query)
 
@@ -211,7 +271,7 @@ def web_search(query: str) -> str:
 def check_lecturer_schedule(lecturer_name: str = "", date: str = "") -> str:
     """
     CHỈ dùng công cụ này khi người dùng hỏi lịch rảnh/Office Hours của MỘT GIẢNG VIÊN CỤ THỂ
-    (ví dụ: thầy Khoa, cô Tâm, thầy Bảo) hoặc xem các lịch hẹn đã đặt với giảng viên.
+    (ví dụ: cô Phạm Thị Thu Thúy, thầy Bùi Chí Thành, thầy Huỳnh Tuấn Anh) hoặc xem các lịch hẹn đã đặt với giảng viên.
     KHÔNG dùng cho câu hỏi chung về giờ làm việc Văn phòng Khoa hay thủ tục hành chính.
     """
     oh_list = list_office_hours(lecturer_name or None)
@@ -258,7 +318,7 @@ def book_appointment(
     """
     Đặt lịch hẹn gặp giảng viên Khoa CNTT.
     Tham số:
-    - lecturer_name: Tên giảng viên (ví dụ: Trần Văn Khoa)
+    - lecturer_name: Tên giảng viên (ví dụ: Bùi Chí Thành, Phạm Thị Thu Thúy)
     - date: Ngày hẹn định dạng YYYY-MM-DD (ví dụ: 2026-12-15)
     - time_slot: Giờ hẹn định dạng HH:MM (ví dụ: 09:00, 14:00)
     - reason: Lý do cuộc hẹn

@@ -156,7 +156,7 @@ def build_google_calendar_url(appt: dict[str, Any]) -> str:
             f"Trạng thái: {appt['status']}\n"
             f"Ghi chú: {appt.get('lecturer_note') or 'Đặt qua Thư ký ảo Khoa CNTT (ĐH Nha Trang)'}"
         ),
-        "location": "Khoa Công nghệ Thông tin - Trường Đại học Nha Trang",
+        "location": "Tầng 7 Nhà Đa năng (NDN) - Khoa Công nghệ Thông tin - Trường Đại học Nha Trang",
         "ctz": "Asia/Ho_Chi_Minh",
     }
     return f"https://calendar.google.com/calendar/render?{urlencode(params)}"
@@ -178,7 +178,7 @@ def build_ics_content(appt: dict[str, Any]) -> str:
         f"DTEND;TZID=Asia/Ho_Chi_Minh:{end_dt.strftime('%Y%m%dT%H%M00')}\r\n"
         f"SUMMARY:{summary}\r\n"
         f"DESCRIPTION:{description}\r\n"
-        "LOCATION:Khoa Cong nghe Thong tin - Dai hoc Nha Trang\r\n"
+        "LOCATION:Tang 7 Nha Da nang (NDN) - Khoa CNTT - Dai hoc Nha Trang\r\n"
         "END:VEVENT\r\n"
         "END:VCALENDAR\r\n"
     )
@@ -269,7 +269,7 @@ def init_db() -> None:
     default_pw_hash = hash_password("ntu123456")
 
     with get_session() as session:
-        # 1. Đảm bảo có đủ 3 vai trò mẫu (Quản trị Khoa, Giảng viên, Sinh viên Khoa CNTT)
+        # 1. Đảm bảo có đủ 3 vai trò mặc định với thông tin thực tế Khoa CNTT (Tầng 7 Nhà Đa năng - NDN)
         required_users = [
             (
                 "admin_khoa",
@@ -277,31 +277,31 @@ def init_db() -> None:
                 "quantrikhoa@ntu.edu.vn",
                 "admin",
                 "",
-                "Văn phòng Khoa Công nghệ Thông tin",
+                "Văn phòng Khoa CNTT (NDN.701 - Tầng 7 Nhà Đa năng)",
             ),
             (
-                "gv_khoatv",
-                "Trần Văn Khoa",
-                "khoatv@ntu.edu.vn",
+                "gv_thuthuy",
+                "Phạm Thị Thu Thúy",
+                "thuthuy@ntu.edu.vn",
                 "lecturer",
                 "",
-                "Bộ môn Hệ thống thông tin",
+                "Trưởng khoa; Tiến sĩ/Giảng viên chính; Chủ nhiệm CTĐT Công nghệ thông tin — Khoa học máy tính",
             ),
             (
-                "gv_tamltm",
-                "Lê Thị Minh Tâm",
-                "tamltm@ntu.edu.vn",
+                "gv_thanhbc",
+                "Bùi Chí Thành",
+                "thanhbc@ntu.edu.vn",
                 "lecturer",
                 "",
-                "Bộ môn Khoa học máy tính",
+                "Phó Trưởng khoa; Thạc sĩ/Giảng viên; Nghiên cứu sinh — Công nghệ thông tin",
             ),
             (
-                "gv_baopq",
-                "Phạm Quốc Bảo",
-                "baopq@ntu.edu.vn",
+                "gv_anhht",
+                "Huỳnh Tuấn Anh",
+                "anhht@ntu.edu.vn",
                 "lecturer",
                 "",
-                "Bộ môn Kỹ thuật phần mềm",
+                "Thạc sĩ/Giảng viên — Công nghệ thông tin",
             ),
             (
                 "sv_an65",
@@ -328,8 +328,11 @@ def init_db() -> None:
                         created_at=now,
                     )
                 )
-            elif not existing.password_hash:
-                existing.password_hash = default_pw_hash
+            else:
+                if not existing.password_hash:
+                    existing.password_hash = default_pw_hash
+                if email == "quantrikhoa@ntu.edu.vn":
+                    existing.department = dept
 
         # Gán mật khẩu mặc định cho bất kỳ tài khoản cũ nào chưa có password_hash
         for u in session.scalars(select(User).where(User.password_hash == "")).all():
@@ -341,14 +344,14 @@ def init_db() -> None:
             for u in session.scalars(select(User).where(User.role == "lecturer")).all()
         }
 
-        # 2. Seed lịch Office Hours mẫu cho các giảng viên
+        # 2. Seed lịch Office Hours cơ bản tại Tầng 7 Nhà Đa năng (NDN.701 -> NDN.714) nếu bảng đang rỗng
         oh_count = session.scalar(select(func.count(OfficeHour.id))) or 0
         if oh_count == 0:
             seed_slots = [
-                ("Trần Văn Khoa", "khoatv@ntu.edu.vn", 1, "08:00", "11:00", "Phòng B2.05 (Bộ môn HTTT)"),
-                ("Trần Văn Khoa", "khoatv@ntu.edu.vn", 3, "14:00", "16:30", "Phòng B2.05 (Bộ môn HTTT)"),
-                ("Lê Thị Minh Tâm", "tamltm@ntu.edu.vn", 2, "09:00", "11:30", "Phòng B2.06 (Bộ môn KHMT)"),
-                ("Phạm Quốc Bảo", "baopq@ntu.edu.vn", 4, "13:30", "16:00", "Phòng B2.07 (Bộ môn KTPM)"),
+                ("Phạm Thị Thu Thúy", "thuthuy@ntu.edu.vn", 0, "08:00", "11:00", "NDN.702 (Tầng 7 Nhà Đa năng)"),
+                ("Phạm Thị Thu Thúy", "thuthuy@ntu.edu.vn", 3, "08:30", "11:00", "NDN.702 (Tầng 7 Nhà Đa năng)"),
+                ("Bùi Chí Thành", "thanhbc@ntu.edu.vn", 2, "14:00", "16:30", "NDN.702 (Tầng 7 Nhà Đa năng)"),
+                ("Huỳnh Tuấn Anh", "anhht@ntu.edu.vn", 1, "08:00", "11:00", "NDN.703 (Tầng 7 Nhà Đa năng)"),
             ]
             for name, email, dow, start_t, end_t, room in seed_slots:
                 session.add(
@@ -366,6 +369,103 @@ def init_db() -> None:
             orphan_oh = session.scalars(select(OfficeHour).where(OfficeHour.lecturer_id.is_(None))).all()
             for slot in orphan_oh:
                 slot.lecturer_id = lecturers.get(slot.lecturer_email.lower())
+
+
+_LEGACY_FAKE_EMAILS = {"khoatv@ntu.edu.vn", "tamltm@ntu.edu.vn", "baopq@ntu.edu.vn"}
+
+
+def sync_real_faculty_personnel(personnel: list[dict[str, Any]]) -> int:
+    """
+    Đồng bộ danh sách giảng viên & chuyên viên thực tế từ https://khoacntt.ntu.edu.vn/giang-vien
+    vào bảng users và cập nhật toàn bộ lịch tiếp sinh viên tại Tầng 7 Nhà Đa năng (NDN.701 -> NDN.714).
+    """
+    init_db()
+    now = _now_iso()
+    default_pw_hash = hash_password("ntu123456")
+    synced_count = 0
+
+    with get_session() as session:
+        # 1. Dọn sạch 3 tài khoản giảng viên giả lập cũ (nếu còn trong CSDL)
+        fake_users = session.scalars(
+            select(User).where(func.lower(User.email).in_(_LEGACY_FAKE_EMAILS))
+        ).all()
+        if fake_users:
+            fake_ids = [u.id for u in fake_users]
+            fake_names = {u.full_name.lower() for u in fake_users}
+            for oh in session.scalars(
+                select(OfficeHour).where(
+                    (OfficeHour.lecturer_id.in_(fake_ids))
+                    | (func.lower(OfficeHour.lecturer_email).in_(_LEGACY_FAKE_EMAILS))
+                )
+            ).all():
+                session.delete(oh)
+            for ap in session.scalars(select(Appointment)).all():
+                if ap.lecturer_user_id in fake_ids or ap.lecturer_name.lower() in fake_names:
+                    session.delete(ap)
+            for cs in session.scalars(select(ChatSession).where(ChatSession.user_id.in_(fake_ids))).all():
+                cs.user_id = None
+            for u in fake_users:
+                session.delete(u)
+            session.flush()
+
+        # 2. Upsert toàn bộ nhân sự thật của Khoa CNTT
+        email_to_user: dict[str, User] = {}
+        for item in personnel:
+            email = item["email"].strip().lower()
+            existing = session.scalar(select(User).where(func.lower(User.email) == email))
+            if existing is None:
+                base_uname = item["username"]
+                uname = base_uname
+                suffix = 1
+                while session.scalar(select(User).where(User.username == uname)) is not None:
+                    uname = f"{base_uname}_{suffix}"
+                    suffix += 1
+                user_obj = User(
+                    username=uname,
+                    full_name=item["full_name"],
+                    email=email,
+                    password_hash=default_pw_hash,
+                    role=item["role"],
+                    student_id="",
+                    department=item["department"],
+                    created_at=now,
+                )
+                session.add(user_obj)
+                session.flush()
+            else:
+                existing.full_name = item["full_name"]
+                existing.department = item["department"]
+                if not existing.password_hash:
+                    existing.password_hash = default_pw_hash
+                user_obj = existing
+
+            email_to_user[email] = user_obj
+            synced_count += 1
+
+        # 3. Làm mới toàn bộ bảng office_hours theo danh sách giảng viên thực tế (NDN.702 -> NDN.714)
+        for old_oh in session.scalars(select(OfficeHour)).all():
+            session.delete(old_oh)
+        session.flush()
+
+        for item in personnel:
+            if item["role"] != "lecturer":
+                continue
+            email = item["email"].strip().lower()
+            user_obj = email_to_user[email]
+            for slot in item.get("office_hours", []):
+                session.add(
+                    OfficeHour(
+                        lecturer_id=user_obj.id,
+                        lecturer_name=item["full_name"],
+                        lecturer_email=email,
+                        day_of_week=int(slot["day_of_week"]),
+                        start_time=slot["start_time"],
+                        end_time=slot["end_time"],
+                        room=slot["room"],
+                    )
+                )
+
+    return synced_count
 
 
 # === AUTH & USERS CRUD ===

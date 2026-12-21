@@ -30,7 +30,7 @@ type AuthMode = "login" | "forgot_request" | "forgot_verify";
 
 const DEMO_ACCOUNTS = [
   { label: "Quản trị Khoa", email: "quantrikhoa@ntu.edu.vn", password: "ntu123456" },
-  { label: "Giảng viên", email: "khoatv@ntu.edu.vn", password: "ntu123456" },
+  { label: "Giảng viên", email: "thanhbc@ntu.edu.vn", password: "ntu123456" },
   { label: "Sinh viên CNTT", email: "an.nv.65cntt@ntu.edu.vn", password: "ntu123456" },
 ];
 
@@ -605,7 +605,7 @@ export default function LoginView({ onAuthenticated }: LoginViewProps) {
               setErrorMsg(null);
               setSuccessMsg(null);
               setInfoMsg(
-                "Văn phòng Khoa CNTT: Phòng B2.04, Tòa nhà Đa năng — ĐH Nha Trang. Giờ làm việc: 07h30–11h30 và 13h30–17h00 (Thứ 2 – Thứ 6)."
+                "Văn phòng Khoa CNTT: Phòng NDN.701, Tầng 7 Nhà Đa năng (gồm các phòng NDN.701 – NDN.714) — ĐH Nha Trang. Giờ làm việc: 07h30–11h30 và 13h30–17h00 (Thứ 2 – Thứ 6)."
               );
             }}
             className="min-h-[36px] transition hover:text-[#221B1D]"

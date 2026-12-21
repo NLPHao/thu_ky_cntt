@@ -72,7 +72,7 @@ def main() -> int:
         r_chat2 = client.post(
             "/api/chat",
             json={
-                "message": "Đặt lịch giúp mình gặp thầy Nguyễn Đình Hưng vào ngày 2026-12-18 lúc 10:00 với lý do: Nộp đề cương thực tập K65. Tên mình là Nguyễn Văn An.",
+                "message": "Đặt lịch giúp mình gặp thầy Bùi Chí Thành vào ngày 2026-12-24 lúc 10:00 với lý do: Nộp đề cương thực tập K65. Tên mình là Nguyễn Văn An.",
                 "thread_id": "test-week2-session",
                 "role": "student",
             },
@@ -92,7 +92,7 @@ def main() -> int:
             target_id = pending_items[0]["id"]
             r_rev = client.post(
                 f"/api/appointments/{target_id}/review",
-                json={"decision": "Approved", "lecturer_note": "Thầy đồng ý gặp lúc 10h tại B2.04."},
+                json={"decision": "Approved", "lecturer_note": "Thầy đồng ý gặp lúc 10h tại phòng NDN.702."},
             )
             assert r_rev.status_code == 200, r_rev.text
             print(f"[OK] Giảng viên đã duyệt lịch #{target_id} -> {r_rev.json()['item']['status']}")

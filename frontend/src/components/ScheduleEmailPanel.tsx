@@ -62,16 +62,17 @@ export default function ScheduleEmailPanel({
     isStudent ? activeUser.full_name : "Nguyễn Văn An"
   );
   const [lecturerName, setLecturerName] = useState(
-    activeUser.role === "lecturer" ? activeUser.full_name : "Trần Văn Khoa"
+    activeUser.role === "lecturer" ? activeUser.full_name : "Bùi Chí Thành"
   );
-  const [apptDate, setApptDate] = useState("2026-12-18");
+  const [ohSearch, setOhSearch] = useState("");
+  const [apptDate, setApptDate] = useState("2026-12-24");
   const [apptTime, setApptTime] = useState("15:00");
   const [apptReason, setApptReason] = useState("");
   const [bookingBusy, setBookingBusy] = useState(false);
 
   const [inbox, setInbox] = useState<EmailInboxItem[]>([]);
   const [emailLogs, setEmailLogs] = useState<EmailLogItem[]>([]);
-  const [mailTo, setMailTo] = useState("khoatv@ntu.edu.vn");
+  const [mailTo, setMailTo] = useState("thanhbc@ntu.edu.vn");
   const [mailSubject, setMailSubject] = useState("");
   const [mailBody, setMailBody] = useState("");
   const [sendingMail, setSendingMail] = useState(false);
@@ -265,32 +266,79 @@ export default function ScheduleEmailPanel({
         </TabsList>
 
         <TabsContent value="appointments" className="space-y-4">
-          {/* Lịch tiếp sinh viên cố định — lưới chuẩn Mobile 1 / iPad 2 / Laptop 3 cột */}
+          {/* Lịch tiếp sinh viên cố định tại Tầng 7 Nhà Đa năng (NDN.701 - NDN.714) */}
           <Card className="border-[#E6E0D8] bg-white p-4">
-            <h3 className="text-sm font-semibold text-[#221B1D]">
-              Lịch tiếp sinh viên cố định (Office Hours)
-            </h3>
-            <p className="mt-0.5 text-xs text-[#6B6560]">
-              Các lịch đặt trong khung giờ cố định được hệ thống xác nhận tự động.
-            </p>
-            <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-              {officeHours.map((slot) => (
-                <div
-                  key={slot.id}
-                  className="rounded-xl border border-[#E6E0D8] bg-[#FAF8F5] p-3 text-xs"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 font-semibold text-[#221B1D]">
-                    <span>{slot.lecturer_name}</span>
-                    <Badge variant="outline" className="border-[#DCD6CE] bg-white text-[11px]">
-                      {slot.day_name} • {slot.start_time}–{slot.end_time}
-                    </Badge>
-                  </div>
-                  <p className="mt-1.5 text-[11px] text-[#6B6560]">
-                    {slot.room} • {slot.lecturer_email}
-                  </p>
-                </div>
-              ))}
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-[#221B1D]">
+                  Lịch tiếp sinh viên cố định — Tầng 7 Nhà Đa năng (NDN.701 – NDN.714)
+                </h3>
+                <p className="mt-0.5 text-xs text-[#6B6560]">
+                  Văn phòng Khoa tại phòng NDN.701. Chạm vào thẻ giảng viên để chọn nhanh vào biểu mẫu đặt lịch bên dưới.
+                </p>
+              </div>
+              <Input
+                value={ohSearch}
+                onChange={(e) => setOhSearch(e.target.value)}
+                placeholder="Tìm tên giảng viên, phòng NDN.7xx, thứ..."
+                className="h-10 w-full rounded-xl border-[#DCD6CE] text-xs sm:w-64"
+              />
             </div>
+
+            {(() => {
+              const q = ohSearch.trim().toLowerCase();
+              const filteredSlots = q
+                ? officeHours.filter(
+                    (slot) =>
+                      slot.lecturer_name.toLowerCase().includes(q) ||
+                      slot.room.toLowerCase().includes(q) ||
+                      slot.day_name.toLowerCase().includes(q) ||
+                      slot.lecturer_email.toLowerCase().includes(q)
+                  )
+                : officeHours;
+
+              return (
+                <div className="mt-3 max-h-[280px] overflow-y-auto pr-1">
+                  {filteredSlots.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-[#DCD6CE] p-4 text-center text-xs text-[#8A837C]">
+                      Không tìm thấy khung giờ tiếp sinh viên phù hợp với từ khóa.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+                      {filteredSlots.map((slot) => {
+                        const isSelected =
+                          slot.lecturer_name.toLowerCase() === lecturerName.toLowerCase();
+                        return (
+                          <button
+                            key={slot.id}
+                            type="button"
+                            onClick={() => setLecturerName(slot.lecturer_name)}
+                            className={`rounded-xl border p-3 text-left text-xs transition ${
+                              isSelected
+                                ? "border-[#C85A32] bg-[#FDF6F2] ring-1 ring-[#C85A32]/30"
+                                : "border-[#E6E0D8] bg-[#FAF8F5] hover:border-[#C5BEB4]"
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 font-semibold text-[#221B1D]">
+                              <span>{slot.lecturer_name}</span>
+                              <Badge
+                                variant="outline"
+                                className="border-[#DCD6CE] bg-white text-[11px]"
+                              >
+                                {slot.day_name} • {slot.start_time}–{slot.end_time}
+                              </Badge>
+                            </div>
+                            <p className="mt-1.5 text-[11px] text-[#6B6560]">
+                              {slot.room} • {slot.lecturer_email}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </Card>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -562,7 +610,7 @@ export default function ScheduleEmailPanel({
                       type="email"
                       value={mailTo}
                       onChange={(e) => setMailTo(e.target.value)}
-                      placeholder="khoatv@ntu.edu.vn"
+                      placeholder="thanhbc@ntu.edu.vn"
                       className="h-11 rounded-xl border-[#DCD6CE] text-sm"
                     />
                   </div>

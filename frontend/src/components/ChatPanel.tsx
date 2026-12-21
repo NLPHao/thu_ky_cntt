@@ -48,15 +48,15 @@ const ACTION_LABELS: Record<string, { label: string; icon: React.ReactNode }> = 
 
 const STUDENT_PROMPTS = [
   "Thủ tục xin giấy giới thiệu thực tập nộp ở đâu và mất bao lâu?",
-  "Tôi đang định cư ở nước ngoài, tôi có đủ điều kiện dự tuyển giảng viên ĐH Nha Trang 2026 không?",
-  "Kiểm tra giúp mình lịch tiếp sinh viên cố định của thầy Trần Văn Khoa.",
-  "Đặt lịch hẹn gặp thầy Trần Văn Khoa vào 15:00 ngày 2026-12-18 để hỏi về đề tài thực tập.",
+  "Cho mình xin thông tin liên hệ và chuyên ngành của các giảng viên Khoa CNTT.",
+  "Kiểm tra giúp mình lịch tiếp sinh viên cố định của thầy Bùi Chí Thành.",
+  "Đặt lịch hẹn gặp cô Phạm Thị Thu Thúy vào 09:00 ngày 2026-12-24 để hỏi về chương trình đào tạo.",
 ];
 
 const STAFF_PROMPTS = [
-  "Kiểm tra danh sách lịch hẹn hiện có của giảng viên Trần Văn Khoa.",
+  "Kiểm tra danh sách lịch hẹn hiện có của giảng viên Bùi Chí Thành.",
   "Tóm tắt thông tin chương trình thực tập TMA Solutions Bình Định đợt tháng 01/2027.",
-  "Đọc và tóm tắt các thư mới nhất trong hộp thư.",
+  "Cho mình xem danh sách các giảng viên chuyên ngành Khoa học máy tính của Khoa.",
   "Cho tôi xem các tiêu chí tuyển dụng giảng viên CNTT năm 2026 (mã số 30 và 31).",
 ];
 

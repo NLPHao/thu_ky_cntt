@@ -181,11 +181,11 @@ BEGIN
     DECLARE @now NVARCHAR(32) = CONVERT(NVARCHAR(19), GETDATE(), 120);
     INSERT INTO dbo.users (username, full_name, email, password_hash, role, student_id, department, created_at)
     VALUES
-        (N'admin_khoa', N'Quản trị Khoa CNTT', N'quantrikhoa@ntu.edu.vn',  N'', N'admin',    N'',         N'Văn phòng Khoa Công nghệ Thông tin', @now),
-        (N'gv_khoatv',  N'Trần Văn Khoa',      N'khoatv@ntu.edu.vn',       N'', N'lecturer', N'',         N'Bộ môn Hệ thống thông tin',          @now),
-        (N'gv_tamltm',  N'Lê Thị Minh Tâm',    N'tamltm@ntu.edu.vn',       N'', N'lecturer', N'',         N'Bộ môn Khoa học máy tính',           @now),
-        (N'gv_baopq',   N'Phạm Quốc Bảo',      N'baopq@ntu.edu.vn',        N'', N'lecturer', N'',         N'Bộ môn Kỹ thuật phần mềm',           @now),
-        (N'sv_an65',    N'Nguyễn Văn An',      N'an.nv.65cntt@ntu.edu.vn', N'', N'student',  N'65130001', N'Khoa Công nghệ Thông tin (K65)',     @now);
+        (N'admin_khoa', N'Quản trị Khoa CNTT', N'quantrikhoa@ntu.edu.vn',  N'', N'admin',    N'',         N'Văn phòng Khoa CNTT (NDN.701 - Tầng 7 Nhà Đa năng)', @now),
+        (N'gv_thuthuy', N'Phạm Thị Thu Thúy',  N'thuthuy@ntu.edu.vn',      N'', N'lecturer', N'',         N'Trưởng khoa; Tiến sĩ/Giảng viên chính; Chủ nhiệm CTĐT Công nghệ thông tin — Khoa học máy tính', @now),
+        (N'gv_thanhbc', N'Bùi Chí Thành',      N'thanhbc@ntu.edu.vn',      N'', N'lecturer', N'',         N'Phó Trưởng khoa; Thạc sĩ/Giảng viên; Nghiên cứu sinh — Công nghệ thông tin', @now),
+        (N'gv_anhht',   N'Huỳnh Tuấn Anh',     N'anhht@ntu.edu.vn',        N'', N'lecturer', N'',         N'Thạc sĩ/Giảng viên — Công nghệ thông tin',           @now),
+        (N'sv_an65',    N'Nguyễn Văn An',      N'an.nv.65cntt@ntu.edu.vn', N'', N'student',  N'65130001', N'Khoa Công nghệ Thông tin (K65)',                     @now);
 END
 GO
 
@@ -194,14 +194,14 @@ BEGIN
     INSERT INTO dbo.office_hours (lecturer_id, lecturer_name, lecturer_email, day_of_week, start_time, end_time, room)
     SELECT u.id, v.lecturer_name, v.lecturer_email, v.day_of_week, v.start_time, v.end_time, v.room
     FROM (VALUES
-        (N'Trần Văn Khoa',   N'khoatv@ntu.edu.vn', 1, N'08:00', N'11:00', N'Phòng B2.05 (Bộ môn HTTT)'),
-        (N'Trần Văn Khoa',   N'khoatv@ntu.edu.vn', 3, N'14:00', N'16:30', N'Phòng B2.05 (Bộ môn HTTT)'),
-        (N'Lê Thị Minh Tâm', N'tamltm@ntu.edu.vn', 2, N'09:00', N'11:30', N'Phòng B2.06 (Bộ môn KHMT)'),
-        (N'Phạm Quốc Bảo',   N'baopq@ntu.edu.vn',  4, N'13:30', N'16:00', N'Phòng B2.07 (Bộ môn KTPM)')
+        (N'Phạm Thị Thu Thúy', N'thuthuy@ntu.edu.vn', 0, N'08:00', N'11:00', N'NDN.702 (Tầng 7 Nhà Đa năng)'),
+        (N'Phạm Thị Thu Thúy', N'thuthuy@ntu.edu.vn', 3, N'08:30', N'11:00', N'NDN.702 (Tầng 7 Nhà Đa năng)'),
+        (N'Bùi Chí Thành',     N'thanhbc@ntu.edu.vn', 2, N'14:00', N'16:30', N'NDN.702 (Tầng 7 Nhà Đa năng)'),
+        (N'Huỳnh Tuấn Anh',    N'anhht@ntu.edu.vn',   1, N'08:00', N'11:00', N'NDN.703 (Tầng 7 Nhà Đa năng)')
     ) AS v(lecturer_name, lecturer_email, day_of_week, start_time, end_time, room)
     LEFT JOIN dbo.users u ON u.email = v.lecturer_email;
 END
 GO
 
-PRINT N'Khoi tao thanh cong CSDL ThuKyAoKhoaCNTT (8 bang + du lieu mau)!';
+PRINT N'Khoi tao thanh cong CSDL ThuKyAoKhoaCNTT (9 bang + du lieu thuc Khoa CNTT)!';
 GO
