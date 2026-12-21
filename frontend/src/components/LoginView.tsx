@@ -30,7 +30,7 @@ type AuthMode = "login" | "forgot_request" | "forgot_verify";
 
 const DEMO_ACCOUNTS = [
   { label: "Quản trị Khoa", email: "quantrikhoa@ntu.edu.vn", password: "ntu123456" },
-  { label: "Giảng viên", email: "thanhbc@ntu.edu.vn", password: "ntu123456" },
+  { label: "Giảng viên (Test Mail)", email: "haontt6262@gmail.com", password: "ntu123456" },
   { label: "Sinh viên CNTT", email: "an.nv.65cntt@ntu.edu.vn", password: "ntu123456" },
 ];
 

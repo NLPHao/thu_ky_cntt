@@ -16,16 +16,24 @@ _TOKEN_SECRET = os.environ.get("AUTH_SECRET_KEY", "ntu-cntt-virtual-secretary-lo
 TOKEN_TTL_SECONDS = 60 * 60 * 12  # 12 giờ
 
 
+# Tài khoản giảng viên ảo phục vụ kiểm thử gửi/nhận email thông báo lịch hẹn thực tế qua Gmail
+ALLOWED_TEST_STAFF_EMAILS = {"haontt6262@gmail.com"}
+
+
 def validate_ntu_email_and_infer_role(email: str) -> tuple[bool, str, str]:
     """
     Kiểm tra quy tắc email Trường Đại học Nha Trang:
     - Sinh viên Khoa CNTT: đuôi 'cntt@ntu.edu.vn' (ví dụ: an.nv.65cntt@ntu.edu.vn)
     - Giảng viên / Cán bộ Khoa: đuôi '@ntu.edu.vn' (không kết thúc bằng 'cntt@ntu.edu.vn')
+      hoặc email giảng viên kiểm thử nằm trong ALLOWED_TEST_STAFF_EMAILS.
 
     Returns:
         tuple[is_valid, inferred_role ('student' | 'staff'), error_message]
     """
     normalized = email.strip().lower()
+    if normalized in ALLOWED_TEST_STAFF_EMAILS:
+        return True, "staff", ""
+
     if "@" not in normalized or not normalized.endswith("@ntu.edu.vn"):
         return (
             False,

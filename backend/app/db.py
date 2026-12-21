@@ -304,6 +304,14 @@ def init_db() -> None:
                 "Thạc sĩ/Giảng viên — Công nghệ thông tin",
             ),
             (
+                "gv_test_hao",
+                "Trần Minh Hoàng",
+                "haontt6262@gmail.com",
+                "lecturer",
+                "",
+                "Giảng viên kiểm thử Email — Công nghệ thông tin",
+            ),
+            (
                 "sv_an65",
                 "Nguyễn Văn An",
                 "an.nv.65cntt@ntu.edu.vn",
@@ -369,6 +377,28 @@ def init_db() -> None:
             orphan_oh = session.scalars(select(OfficeHour).where(OfficeHour.lecturer_id.is_(None))).all()
             for slot in orphan_oh:
                 slot.lecturer_id = lecturers.get(slot.lecturer_email.lower())
+
+        # Đảm bảo giảng viên ảo kiểm thử email (haontt6262@gmail.com) luôn có lịch tiếp sinh viên tại NDN.714
+        test_lec = session.scalar(
+            select(User).where(func.lower(User.email) == "haontt6262@gmail.com")
+        )
+        if test_lec is not None:
+            existing_test_oh = session.scalars(
+                select(OfficeHour).where(func.lower(OfficeHour.lecturer_email) == "haontt6262@gmail.com")
+            ).all()
+            if not existing_test_oh:
+                for dow, st_t, en_t in ((0, "09:00", "11:30"), (3, "14:00", "16:30")):
+                    session.add(
+                        OfficeHour(
+                            lecturer_id=test_lec.id,
+                            lecturer_name=test_lec.full_name,
+                            lecturer_email=test_lec.email,
+                            day_of_week=dow,
+                            start_time=st_t,
+                            end_time=en_t,
+                            room="NDN.714 (Tầng 7 Nhà Đa năng)",
+                        )
+                    )
 
 
 _LEGACY_FAKE_EMAILS = {"khoatv@ntu.edu.vn", "tamltm@ntu.edu.vn", "baopq@ntu.edu.vn"}
@@ -442,8 +472,10 @@ def sync_real_faculty_personnel(personnel: list[dict[str, Any]]) -> int:
             email_to_user[email] = user_obj
             synced_count += 1
 
-        # 3. Làm mới toàn bộ bảng office_hours theo danh sách giảng viên thực tế (NDN.702 -> NDN.714)
-        for old_oh in session.scalars(select(OfficeHour)).all():
+        # 3. Làm mới bảng office_hours theo danh sách giảng viên thực tế (giữ nguyên giảng viên kiểm thử haontt6262@gmail.com)
+        for old_oh in session.scalars(
+            select(OfficeHour).where(func.lower(OfficeHour.lecturer_email) != "haontt6262@gmail.com")
+        ).all():
             session.delete(old_oh)
         session.flush()
 

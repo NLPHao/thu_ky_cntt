@@ -399,8 +399,13 @@ def notify_lecturer_new_appointment(appt: dict[str, Any]) -> dict[str, Any]:
         f"từ sinh viên {appt['student_name']}"
     )
 
+    from app.security import ALLOWED_TEST_STAFF_EMAILS
+
     system_email, _ = _get_gmail_credentials()
-    deliver_direct = bool(settings.allow_external_faculty_emails and lecturer_email)
+    is_test_staff_inbox = lecturer_email.strip().lower() in ALLOWED_TEST_STAFF_EMAILS
+    deliver_direct = bool(
+        lecturer_email and (settings.allow_external_faculty_emails or is_test_staff_inbox)
+    )
     actual_recipient = lecturer_email if deliver_direct else (system_email or lecturer_email or "quantrikhoa@ntu.edu.vn")
 
     routing_header = (
