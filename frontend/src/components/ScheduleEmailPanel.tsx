@@ -286,52 +286,129 @@ export default function ScheduleEmailPanel({
             </div>
 
             {(() => {
+              // Gom các khung giờ theo từng giảng viên (1 giảng viên = 1 thẻ trực quan duy nhất)
+              const groupedMap = new Map<
+                string,
+                {
+                  key: string;
+                  lecturer_name: string;
+                  lecturer_email: string;
+                  room: string;
+                  slots: OfficeHourItem[];
+                }
+              >();
+
+              for (const slot of officeHours) {
+                const key = (slot.lecturer_email || slot.lecturer_name).toLowerCase();
+                const existing = groupedMap.get(key);
+                if (existing) {
+                  existing.slots.push(slot);
+                  if (slot.room && !existing.room.includes(slot.room)) {
+                    existing.room = `${existing.room}, ${slot.room}`;
+                  }
+                } else {
+                  groupedMap.set(key, {
+                    key,
+                    lecturer_name: slot.lecturer_name,
+                    lecturer_email: slot.lecturer_email,
+                    room: slot.room,
+                    slots: [slot],
+                  });
+                }
+              }
+
+              const groupedLecturers = Array.from(groupedMap.values()).map((g) => ({
+                ...g,
+                slots: [...g.slots].sort(
+                  (a, b) =>
+                    a.day_of_week - b.day_of_week || a.start_time.localeCompare(b.start_time)
+                ),
+              }));
+
               const q = ohSearch.trim().toLowerCase();
-              const filteredSlots = q
-                ? officeHours.filter(
-                    (slot) =>
-                      slot.lecturer_name.toLowerCase().includes(q) ||
-                      slot.room.toLowerCase().includes(q) ||
-                      slot.day_name.toLowerCase().includes(q) ||
-                      slot.lecturer_email.toLowerCase().includes(q)
+              const filteredGroups = q
+                ? groupedLecturers.filter(
+                    (g) =>
+                      g.lecturer_name.toLowerCase().includes(q) ||
+                      g.room.toLowerCase().includes(q) ||
+                      g.lecturer_email.toLowerCase().includes(q) ||
+                      g.slots.some(
+                        (s) =>
+                          s.day_name.toLowerCase().includes(q) ||
+                          s.start_time.toLowerCase().includes(q)
+                      )
                   )
-                : officeHours;
+                : groupedLecturers;
 
               return (
-                <div className="mt-3 max-h-[280px] overflow-y-auto pr-1">
-                  {filteredSlots.length === 0 ? (
+                <div className="mt-3 max-h-[300px] overflow-y-auto pr-1">
+                  {filteredGroups.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-[#DCD6CE] p-4 text-center text-xs text-[#8A837C]">
-                      Không tìm thấy khung giờ tiếp sinh viên phù hợp với từ khóa.
+                      Không tìm thấy giảng viên hoặc khung giờ tiếp sinh viên phù hợp.
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-                      {filteredSlots.map((slot) => {
+                    <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+                      {filteredGroups.map((group) => {
                         const isSelected =
-                          slot.lecturer_name.toLowerCase() === lecturerName.toLowerCase();
+                          group.lecturer_name.toLowerCase() === lecturerName.toLowerCase();
                         return (
-                          <button
-                            key={slot.id}
-                            type="button"
-                            onClick={() => setLecturerName(slot.lecturer_name)}
-                            className={`rounded-xl border p-3 text-left text-xs transition ${
+                          <div
+                            key={group.key}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              setLecturerName(group.lecturer_name);
+                              if (group.slots[0]) {
+                                setApptTime(group.slots[0].start_time);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setLecturerName(group.lecturer_name);
+                              }
+                            }}
+                            className={`flex cursor-pointer items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition ${
                               isSelected
                                 ? "border-[#C85A32] bg-[#FDF6F2] ring-1 ring-[#C85A32]/30"
                                 : "border-[#E6E0D8] bg-[#FAF8F5] hover:border-[#C5BEB4]"
                             }`}
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-1.5 font-semibold text-[#221B1D]">
-                              <span>{slot.lecturer_name}</span>
-                              <Badge
-                                variant="outline"
-                                className="border-[#DCD6CE] bg-white text-[11px]"
+                            {/* Bên trái: Tên giảng viên -> Nơi làm việc -> Email */}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <p className="truncate text-[13px] font-semibold leading-snug text-[#221B1D]">
+                                {group.lecturer_name}
+                              </p>
+                              <p className="truncate text-[11px] leading-snug text-[#5E5853]">
+                                {group.room}
+                              </p>
+                              <p
+                                className="truncate text-[11px] leading-snug text-[#7E7771]"
+                                title={group.lecturer_email}
                               >
-                                {slot.day_name} • {slot.start_time}–{slot.end_time}
-                              </Badge>
+                                {group.lecturer_email}
+                              </p>
                             </div>
-                            <p className="mt-1.5 text-[11px] text-[#6B6560]">
-                              {slot.room} • {slot.lecturer_email}
-                            </p>
-                          </button>
+
+                            {/* Bên phải: Danh sách khung giờ tiếp trực tiếp tự động duyệt */}
+                            <div className="flex shrink-0 flex-col items-end gap-1.5">
+                              {group.slots.map((slot) => (
+                                <button
+                                  key={slot.id}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setLecturerName(group.lecturer_name);
+                                    setApptTime(slot.start_time);
+                                  }}
+                                  title={`Chọn khung giờ ${slot.day_name} (${slot.start_time}–${slot.end_time})`}
+                                  className="whitespace-nowrap rounded-full border border-[#DCD6CE] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#221B1D] transition hover:border-[#C85A32] hover:text-[#C85A32]"
+                                >
+                                  {slot.day_name} • {slot.start_time}–{slot.end_time}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         );
                       })}
                     </div>
