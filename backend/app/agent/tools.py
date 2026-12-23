@@ -13,6 +13,7 @@ import imaplib
 import logging
 import re
 import smtplib
+from datetime import datetime, timedelta
 from email import message_from_bytes
 from email.header import decode_header
 from email.message import EmailMessage
@@ -282,6 +283,123 @@ def _split_lecturer_names(raw_names: str) -> list[str]:
     return [p for p in parts if len(p) >= 2]
 
 
+_STATUS_DISPLAY_VI = {
+    "Approved": "Đã phê duyệt (chính thức lên lịch)",
+    "Pending": "Đang chờ giảng viên phê duyệt",
+    "Rejected": "Đã từ chối",
+}
+
+
+def _format_single_appointment_line(a: dict[str, Any], viewer_role: str) -> str:
+    day_prefix = f"{a['day_name']}, " if a.get("day_name") else ""
+    st_vi = _STATUS_DISPLAY_VI.get(a["status"], a["status"])
+    oh_list = list_office_hours(a["lecturer_name"])
+    room_str = str(oh_list[0]["room"]) if oh_list else "Tầng 7 Nhà Đa năng (NDN)"
+    who_part = (
+        f"Giảng viên: {a['lecturer_name']}"
+        if viewer_role == "student"
+        else f"Sinh viên: {a['student_name']}"
+        + (f" (MSSV: {a['student_id']})" if a.get("student_id") else "")
+        + (f" | Giảng viên: {a['lecturer_name']}" if viewer_role == "admin" else "")
+    )
+    note_part = f"\n  Ghi chú giảng viên: {a['lecturer_note']}" if a.get("lecturer_note") else ""
+    return (
+        f"- Lịch hẹn #{a['id']} | {day_prefix}ngày {a['date']} lúc {a['time_slot']} tại {room_str}\n"
+        f"  {who_part}\n"
+        f"  Trạng thái: {st_vi}\n"
+        f"  Nội dung: {a['reason']}{note_part}"
+    )
+
+
+@tool
+def get_my_appointments(scope: str = "all") -> str:
+    """
+    Xem danh sách toàn bộ lịch hẹn hiện có của CHÍNH TÀI KHOẢN ĐANG ĐĂNG NHẬP (đã tự động sắp xếp tăng dần theo ngày và giờ).
+    BẮT BUỘC gọi công cụ này ngay lập tức (KHÔNG hỏi tên giảng viên hay thông tin cá nhân) khi người dùng hỏi:
+    - "Tuần này tôi có lịch hẹn nào không?"
+    - "Hôm nay / sắp tới tôi có lịch hẹn gì không?"
+    - "Liệt kê / xem toàn bộ lịch hẹn của tôi"
+    Tham số scope (tùy chọn): "this_week", "today", hoặc "all" (mặc định lấy toàn bộ và tách rõ lịch trong tuần này & sắp tới).
+    """
+    active_user = _turn_user_var.get()
+    if not active_user:
+        return "Không xác định được tài khoản đang đăng nhập để tra cứu lịch hẹn cá nhân."
+
+    role = active_user.get("role", "student")
+    if role == "student":
+        all_items = list_appointments(
+            ascending=True,
+            student_user_id=active_user.get("id"),
+            student_email=active_user.get("email"),
+            student_name=active_user.get("full_name"),
+        )
+        owner_label = f"sinh viên {active_user['full_name']}"
+    elif role == "lecturer":
+        all_items = list_appointments(
+            lecturer_name=active_user.get("full_name"),
+            ascending=True,
+        )
+        owner_label = f"giảng viên {active_user['full_name']}"
+    else:
+        all_items = list_appointments(ascending=True)
+        owner_label = "toàn Khoa Công nghệ Thông tin"
+
+    today = datetime.now().date()
+    today_str = today.strftime("%Y-%m-%d")
+    monday = today - timedelta(days=today.weekday())
+    sunday = monday + timedelta(days=6)
+    week_start = monday.strftime("%Y-%m-%d")
+    week_end = sunday.strftime("%Y-%m-%d")
+
+    if not all_items:
+        return (
+            f"Hiện tại {owner_label} chưa có lịch hẹn nào trong hệ thống "
+            f"(tuần này từ {week_start} đến {week_end} cũng trống hoàn toàn)."
+        )
+
+    this_week = [a for a in all_items if week_start <= a["date"] <= week_end]
+    upcoming_later = [a for a in all_items if a["date"] > week_end]
+    past_earlier = [a for a in all_items if a["date"] < week_start]
+
+    blocks: list[str] = [
+        f"Tổng hợp toàn bộ lịch hẹn của {owner_label} (tổng cộng {len(all_items)} lịch hẹn, đã sắp xếp theo thứ tự thời gian):"
+    ]
+
+    if scope == "today":
+        today_items = [a for a in all_items if a["date"] == today_str]
+        if today_items:
+            blocks.append(
+                f"1. Lịch hẹn NGAY HÔM NAY ({today_str}):\n"
+                + "\n".join(_format_single_appointment_line(a, role) for a in today_items)
+            )
+        else:
+            blocks.append(f"1. Hôm nay ({today_str}): Không có lịch hẹn nào.")
+
+    if this_week:
+        blocks.append(
+            f"• Lịch hẹn TRONG TUẦN NÀY ({week_start} đến {week_end} — {len(this_week)} lịch):\n"
+            + "\n".join(_format_single_appointment_line(a, role) for a in this_week)
+        )
+    else:
+        blocks.append(
+            f"• Trong tuần này ({week_start} đến {week_end}): Hiện chưa có lịch hẹn nào."
+        )
+
+    if upcoming_later:
+        blocks.append(
+            f"• Các lịch hẹn SẮP TỚI ở các tuần tiếp theo ({len(upcoming_later)} lịch):\n"
+            + "\n".join(_format_single_appointment_line(a, role) for a in upcoming_later)
+        )
+
+    if past_earlier:
+        blocks.append(
+            f"• Các lịch hẹn các tuần trước ({len(past_earlier)} lịch):\n"
+            + "\n".join(_format_single_appointment_line(a, role) for a in past_earlier[:5])
+        )
+
+    return "\n\n".join(blocks)
+
+
 @tool
 def check_lecturer_schedule(lecturer_name: str = "", date: str = "") -> str:
     """
@@ -528,20 +646,16 @@ def book_appointment(
     date: str,
     time_slot: str,
     reason: str = "",
-    student_name: str = "",
-    student_id: str = "",
-    student_email: str = "",
 ) -> str:
     """
     Đặt yêu cầu lịch hẹn gặp một hoặc nhiều giảng viên Khoa CNTT.
+    Hệ thống TỰ ĐỘNG LẤY Họ tên, MSSV, Email của người đang đăng nhập và tự tra cứu Phòng làm việc của giảng viên
+    (KHÔNG BAO GIỜ cần hỏi người dùng họ tên, MSSV, email hay địa điểm phòng).
     Tham số:
     - lecturer_name: Tên một giảng viên hoặc nhiều giảng viên cách nhau bởi dấu phẩy / chữ 'và'
     - date: Ngày hẹn định dạng YYYY-MM-DD (ví dụ: 2026-12-24)
     - time_slot: Giờ hẹn định dạng HH:MM trong giờ hành chính Thứ 2-Thứ 6 (07:30-11:30 hoặc 13:30-17:00)
-    - reason: Lý do/nội dung trao đổi cụ thể do sinh viên cung cấp (BẮT BUỘC phải có; để trống nếu sinh viên chưa nêu)
-    - student_name: Tên sinh viên đặt lịch (tự lấy theo tài khoản đang đăng nhập nếu để trống)
-    Hệ thống tự động kiểm tra giờ hành chính, lịch giảng dạy của giảng viên, trùng lịch người đặt trước,
-    tách tạo nhiều lịch hẹn riêng nếu gặp nhiều giảng viên, chau chuốt lời nhắn lịch sự và gửi thông báo/email chờ duyệt.
+    - reason: Lý do/nội dung trao đổi cụ thể do người dùng cung cấp (BẮT BUỘC phải có; để trống nếu người dùng chưa nêu)
     """
     if not is_meaningful_appointment_reason(reason):
         return (
@@ -554,16 +668,10 @@ def book_appointment(
         return "CHƯA THỂ ĐẶT LỊCH: Vui lòng cung cấp tên giảng viên Khoa CNTT cần hẹn gặp."
 
     active_user = _turn_user_var.get()
-    is_logged_student = bool(active_user and active_user.get("role") == "student")
-
-    resolved_name = (
-        active_user["full_name"]
-        if is_logged_student
-        else (student_name.strip() or (active_user["full_name"] if active_user else "Sinh viên Khoa CNTT"))
-    )
-    resolved_sid = active_user["student_id"] if is_logged_student else student_id.strip()
-    resolved_email = active_user["email"] if is_logged_student else student_email.strip()
-    resolved_uid = active_user["id"] if is_logged_student else None
+    resolved_name = active_user["full_name"] if active_user else "Sinh viên Khoa CNTT"
+    resolved_sid = active_user.get("student_id", "") if active_user else ""
+    resolved_email = active_user.get("email", "") if active_user else ""
+    resolved_uid = active_user.get("id") if (active_user and active_user.get("role") == "student") else None
 
     outputs: list[str] = []
     used_student_slots: set[tuple[str, str]] = set()
@@ -791,13 +899,23 @@ def read_recent_emails(limit: int = 5) -> str:
 @tool
 def send_email(recipient: str, subject: str, body: str) -> str:
     """
-    Soạn và gửi email tới địa chỉ người nhận.
+    Soạn và gửi email tới địa chỉ người nhận (tự động đính kèm chữ ký của tài khoản đang đăng nhập nếu chưa có).
     Nếu chưa cấu hình Gmail App Password trong .env, email sẽ được lưu ở chế độ mô phỏng cục bộ để kiểm thử.
     """
+    active_user = _turn_user_var.get()
+    final_body = body.strip()
+    if active_user and active_user["full_name"].lower() not in final_body.lower():
+        dept_str = f" — {active_user['department']}" if active_user.get("department") else ""
+        final_body = (
+            f"{final_body}\n\n--\n"
+            f"{active_user['full_name']}{dept_str}\n"
+            f"Email: {active_user['email']}"
+        )
+
     try:
-        record = send_smtp_email(recipient=recipient, subject=subject, body=body)
+        record = send_smtp_email(recipient=recipient, subject=subject, body=final_body)
     except Exception as exc:  # noqa: BLE001
-        log_email("outbound", recipient, subject, body, status="pending_review")
+        log_email("outbound", recipient, subject, final_body, status="pending_review")
         return f"Không thể gửi email trực tuyến ({exc}). Đã lưu bản nháp vào hệ thống cục bộ."
 
     if record["status"] == "sent":
@@ -811,6 +929,7 @@ def send_email(recipient: str, subject: str, body: str) -> str:
 ALL_AGENT_TOOLS = [
     rag_search,
     web_search,
+    get_my_appointments,
     check_lecturer_schedule,
     book_appointment,
     read_recent_emails,

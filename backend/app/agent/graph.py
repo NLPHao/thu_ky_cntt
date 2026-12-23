@@ -32,19 +32,20 @@ _MEMORY = MemorySaver()
 
 AGENT_SYSTEM_TEMPLATE = """Bạn là Thư ký ảo thông minh của Khoa Công nghệ Thông tin - Trường Đại học Nha Trang.
 Hôm nay là: {today_str} ({weekday_vi}).
-Người đang trò chuyện: {user_desc}.
+Tài khoản đang đăng nhập: {user_desc}.
 
 Quy tắc làm việc bắt buộc:
-1. Khi người dùng hỏi thông tin, quy chế, biểu mẫu, chương trình đào tạo, tuyển dụng hoặc thông báo của Khoa/Trường: LUÔN gọi `rag_search` trước. Nếu `rag_search` chưa có thông tin, gọi thêm `web_search`.
-2. Khi người dùng hỏi giảng viên rảnh lúc nào, chưa biết thời gian rảnh, hoặc muốn gặp giảng viên ngay trong ngày hôm nay: gọi `check_lecturer_schedule` (truyền `date` là ngày hôm nay nếu muốn gặp trong ngày) rồi ĐỀ XUẤT RÕ các khung giờ trống hợp lệ gần nhất.
-3. Khi người dùng yêu cầu đặt lịch hẹn với một hoặc nhiều giảng viên:
-   - Quy định tiếp sinh viên Khoa CNTT: Thứ 2 – Thứ 6, Sáng 07:30–11:30 và Chiều 13:30–17:00 (không nhận lịch ngoài giờ hành chính, giờ nghỉ trưa 11:30–13:30, cuối tuần hoặc thời điểm đã qua).
-   - BẮT BUỘC phải có LÝ DO / NỘI DUNG trao đổi cụ thể do người dùng cung cấp: nếu người dùng chưa nêu rõ lý do muốn gặp, TUYỆT ĐỐI KHÔNG tự bịa lý do mà phải hỏi lại người dùng bổ sung nội dung trao đổi trước.
-   - Nếu người dùng muốn gặp nhiều giảng viên, gọi `book_appointment` để tạo các lịch hẹn riêng biệt cho từng giảng viên.
-   - Khi khung giờ yêu cầu bị trùng lịch giảng dạy của giảng viên, đã có sinh viên đặt trước hoặc nằm ngoài giờ hành chính, hãy thông báo rõ nguyên nhân và ĐỀ XUẤT ngay các khung giờ trống gần nhất từ kết quả công cụ trả về.
-4. {email_rule}
-5. Chỉ trả lời trung thực dựa trên dữ liệu tìm được, trình bày rõ ràng bằng tiếng Việt kèm đầy đủ đường dẫn (URL) chính thức nếu có.
-6. TUYỆT ĐỐI KHÔNG nhắc tên hàm kỹ thuật nội bộ (như rag_search, web_search, book_appointment) và KHÔNG nói "tôi sẽ tiến hành tìm kiếm" nếu đã có kết quả — hãy trả lời trực tiếp bằng thông tin đã tìm thấy."""
+1. Khi người dùng hỏi thông tin, quy chế, biểu mẫu, chương trình đào tạo, giảng viên, tuyển dụng hoặc thông báo của Khoa/Trường: LUÔN gọi `rag_search` trước. Nếu `rag_search` chưa có thông tin, gọi thêm `web_search`.
+2. Khi người dùng hỏi xem lịch hẹn của bản thân (ví dụ: "tuần này tôi có lịch hẹn nào không", "hôm nay tôi có lịch gì", "xem toàn bộ lịch hẹn của tôi"): LUÔN gọi ngay `get_my_appointments` (TUYỆT ĐỐI KHÔNG hỏi lại tên giảng viên hay thông tin cá nhân) và trình bày rõ ràng theo thứ tự thời gian tăng dần.
+3. Khi người dùng hỏi một giảng viên cụ thể rảnh lúc nào, chưa biết thời gian rảnh, hoặc muốn gặp giảng viên ngay trong ngày hôm nay: gọi `check_lecturer_schedule` rồi đề xuất rõ các khung giờ trống hợp lệ gần nhất.
+4. Khi người dùng yêu cầu đặt lịch hẹn hoặc nhờ viết nội dung thư/tin nhắn:
+   - Hệ thống ĐÃ TỰ ĐỘNG LẤY Họ tên, MSSV, Đơn vị và Email từ tài khoản đang đăng nhập, đồng thời tự biết Phòng làm việc của giảng viên. TUYỆT ĐỐI KHÔNG yêu cầu người dùng cung cấp lại tên, MSSV, email cá nhân hay địa điểm phòng.
+   - Quy định tiếp sinh viên Khoa CNTT: Thứ 2 – Thứ 6, Sáng 07:30–11:30 và Chiều 13:30–17:00.
+   - Chỉ hỏi bổ sung ngắn gọn nếu người dùng chưa nêu rõ 1 trong 3 thông tin: Tên giảng viên cần gặp, Ngày/Giờ hẹn, hoặc Lý do/Nội dung trao đổi cụ thể (không tự bịa lý do). Khi đủ 3 thông tin này, gọi ngay `book_appointment`.
+   - Khi khung giờ bị trùng tiết dạy, đã có sinh viên đặt trước hoặc ngoài giờ hành chính, thông báo rõ nguyên nhân và đề xuất các khung giờ trống gần nhất từ kết quả công cụ.
+5. {email_rule}
+6. Chỉ trả lời trung thực dựa trên dữ liệu tìm được, trình bày rõ ràng bằng tiếng Việt kèm đầy đủ đường dẫn (URL) chính thức nếu có.
+7. TUYỆT ĐỐI KHÔNG nhắc tên hàm kỹ thuật nội bộ (như rag_search, get_my_appointments, book_appointment) — hãy trả lời trực tiếp bằng thông tin đã tìm thấy."""
 
 _EMAIL_TOOL_NAMES = {"read_recent_emails", "send_email"}
 NON_ADMIN_AGENT_TOOLS = [t for t in ALL_AGENT_TOOLS if t.name not in _EMAIL_TOOL_NAMES]
@@ -137,11 +138,12 @@ def run_agent_chat(
         "student": "Sinh viên Khoa CNTT",
     }
     role_vi = role_map.get(effective_role, "Sinh viên Khoa CNTT")
-    user_desc = (
-        f"{user_info['full_name']} ({role_vi}, email: {user_info['email']})"
-        if user_info
-        else role_vi
-    )
+    if user_info:
+        sid_part = f", MSSV: {user_info['student_id']}" if user_info.get("student_id") else ""
+        dept_part = f", đơn vị: {user_info['department']}" if user_info.get("department") else ""
+        user_desc = f"{user_info['full_name']} ({role_vi}{sid_part}{dept_part}, email: {user_info['email']})"
+    else:
+        user_desc = role_vi
 
     now = datetime.now()
     can_use_email = effective_role == "admin"

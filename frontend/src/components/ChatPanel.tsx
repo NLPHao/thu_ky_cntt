@@ -37,6 +37,10 @@ interface ChatPanelProps {
 const ACTION_LABELS: Record<string, { label: string; icon: React.ReactNode }> = {
   rag_search: { label: "Đã tra cứu tài liệu Khoa", icon: <Search className="h-3 w-3" /> },
   web_search: { label: "Đã tìm tin trên cổng NTU", icon: <Globe className="h-3 w-3" /> },
+  get_my_appointments: {
+    label: "Đã kiểm tra lịch hẹn của bạn",
+    icon: <CalendarClock className="h-3 w-3" />,
+  },
   check_lecturer_schedule: {
     label: "Đã kiểm tra lịch giảng viên",
     icon: <CalendarClock className="h-3 w-3" />,

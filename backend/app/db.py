@@ -199,6 +199,13 @@ def _user_to_dict(u: User) -> dict[str, Any]:
 
 
 def _appt_to_dict(a: Appointment) -> dict[str, Any]:
+    day_name = ""
+    try:
+        dt = datetime.strptime(a.date, "%Y-%m-%d")
+        day_name = DAY_NAMES_VI.get(dt.weekday(), "")
+    except ValueError:
+        day_name = ""
+
     item = {
         "id": a.id,
         "student_user_id": a.student_user_id,
@@ -208,6 +215,7 @@ def _appt_to_dict(a: Appointment) -> dict[str, Any]:
         "student_email": a.student_email,
         "lecturer_name": a.lecturer_name,
         "date": a.date,
+        "day_name": day_name,
         "time_slot": a.time_slot,
         "reason": a.reason,
         "status": a.status,
@@ -1056,6 +1064,9 @@ def list_appointments(
     lecturer_name: str | None = None,
     status: str | None = None,
     date_str: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    ascending: bool = False,
     student_user_id: int | None = None,
     student_name: str | None = None,
     student_email: str | None = None,
@@ -1063,7 +1074,12 @@ def list_appointments(
     from sqlalchemy import or_
 
     with get_session() as session:
-        stmt = select(Appointment).order_by(Appointment.date.desc(), Appointment.time_slot.asc(), Appointment.id.desc())
+        order_clauses = (
+            (Appointment.date.asc(), Appointment.time_slot.asc(), Appointment.id.asc())
+            if ascending
+            else (Appointment.date.desc(), Appointment.time_slot.asc(), Appointment.id.desc())
+        )
+        stmt = select(Appointment).order_by(*order_clauses)
         if lecturer_name:
             clean = normalize_lecturer_name(lecturer_name).lower()
             stmt = stmt.where(func.lower(Appointment.lecturer_name).like(f"%{clean}%"))
@@ -1071,6 +1087,10 @@ def list_appointments(
             stmt = stmt.where(Appointment.status == status)
         if date_str:
             stmt = stmt.where(Appointment.date == normalize_date_str(date_str))
+        if start_date:
+            stmt = stmt.where(Appointment.date >= normalize_date_str(start_date))
+        if end_date:
+            stmt = stmt.where(Appointment.date <= normalize_date_str(end_date))
 
         student_filters = []
         if student_user_id is not None:
