@@ -27,3 +27,8 @@ frontend/.next/
 .DS_Store
 Thumbs.db
 ~$*
+
+# Local Word Reports & Scratch Scripts (keep local only, never push to GitHub)
+bao_cao_hang_tuan/
+scratch/
+*.docx
